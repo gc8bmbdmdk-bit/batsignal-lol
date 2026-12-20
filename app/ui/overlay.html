@@ -87,13 +87,16 @@ const FICHIERS = {
   intro: "portail_e3_1_intro", boucle: "portail_e3_2_attente_boucle",
   accepte: "portail_e3_3_accepte", refuse: "portail_e3_4_refuse", timeout: "portail_e3_5_timeout",
 };
+// Les vidéos se chargent une par une, juste avant d'en avoir besoin : tout charger d'un coup
+// (≈ 130 Mo en HEVC) faisait geler l'intro sur Mac, le décodeur étant occupé par les autres.
 const V = {};
-for (const [k, f] of Object.entries(FICHIERS)) {
-  V[k] = document.getElementById(k);
-  V[k].src = `video/${f}_transparent.${EXT}`;
-  V[k].load();
-}
+for (const k of Object.keys(FICHIERS)) V[k] = document.getElementById(k);
 V.boucle.loop = true;
+function prep(k) {
+  const v = V[k];
+  if (!v.getAttribute("src")) { v.src = `video/${FICHIERS[k]}_transparent.${EXT}`; v.load(); }
+  return v;
+}
 
 /* ------------------------------------------------------------------ outils vidéo */
 const hasRVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
@@ -113,12 +116,19 @@ function eachFrame(v, cb) {
 }
 
 // Prête une vidéo : décodée et posée sur sa 1re image, pour démarrer sans image noire.
+const prets = new Map();
 function warm(v) {
-  return new Promise(res => {
+  if (!v.getAttribute("src")) prep(v.id);
+  if (prets.has(v)) return prets.get(v);
+  const p = new Promise(res => {
     const go = () => v.play().then(() => { v.pause(); v.currentTime = 0; }).catch(() => {}).finally(res);
     if (v.readyState >= 2) go(); else v.addEventListener("loadeddata", go, { once: true });
   });
+  prets.set(v, p);
+  return p;
 }
+// Attend que la vidéo en cours de lecture ait affiché quelques images (le décodeur est lancé).
+const apresImages = (v, n) => new Promise(res => { let k = 0; const stop = eachFrame(v, () => { if (++k >= n) { stop(); res(); } }); });
 
 // Lance `next` et ne cache `cur` qu'une fois la 1re image de `next` réellement affichée.
 function swap(cur, next) {
@@ -145,16 +155,19 @@ async function start() {
   await warm(V.intro);
   await swap(null, V.intro);
   log("intro");
-  warm(V.boucle);
-  // Les fins sont préchargées dès maintenant : elles doivent être prêtes au 1er repos.
-  Promise.all([warm(V.accepte), warm(V.refuse), warm(V.timeout)]).then(() => log("fins prêtes"));
   V.intro.addEventListener("ended", finIntro, { once: true });
+  // Puis, une à une pendant l'intro : la boucle, et les fins (prêtes bien avant le 1er repos).
+  await apresImages(V.intro, 20);
+  await warm(V.boucle);
+  for (const k of ["accepte", "refuse", "timeout"]) await warm(V[k]);
+  log("fins prêtes");
 }
 
 async function finIntro() {
   // Repos 0 : si une réponse est déjà là, on enchaîne directement sur la fin.
   if (fin) return jouerFin(V.intro);
   phase = "boucle";
+  await warm(V.boucle);
   await swap(V.intro, V.boucle);
   log("boucle d'attente");
   document.body.classList.add("ask");
@@ -185,6 +198,7 @@ function choisir(kind) {
 async function jouerFin(cur) {
   phase = "fin";
   const v = V[fin];
+  await warm(v);
   await swap(cur, v);
   const txt = { accepte: "En route pour la Faille !", refuse: "À la prochaine, invocateur", timeout: "Signal expiré" }[fin];
   document.getElementById("bye").textContent = txt;
