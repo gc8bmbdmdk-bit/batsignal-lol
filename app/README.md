@@ -1,0 +1,54 @@
+# Bat Signal LoL : l'app (V1, réseau local)
+
+Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barre des menus et sert à appeler les potes sur la Faille.
+
+## Ce que fait la V1
+
+- **Envoi** : double-clic sur le raccourci du bureau (Windows) ou ouverture de l'app (Mac) = signal envoyé à tous les potes du réseau + petite notif « Signal envoyé ». Aussi possible depuis l'icône (« Lancer le signal »).
+- **Anti-spam** : impossible de relancer pendant 5 minutes (l'icône devient un anneau vide, et une notif « Patience » s'affiche si on essaie).
+- **Réception** : superposition plein écran, léger assombrissement, portail provisoire animé (en attendant la vidéo Blender), boutons « Signal accepté » / « Refuser » (Entrée / Échap).
+- **Déjà en plein écran** (jeu, film) : juste un petit son. On peut répondre depuis l'icône (« Accepter » / « Refuser »).
+- **Acceptation** : tous les autres reçoivent une notif en haut à droite, style fenêtre LoL, avec un message qui varie (« X a rejoint l'escouade », « X débarque sur la Faille »…).
+- **Suivi** : pendant 5 minutes, le menu de l'icône montre la réponse de chaque pote : ✅ accepté, ❌ refusé, 👀 a vu le signal, 💤 pas de réponse. Le refus n'est visible que par l'expéditeur.
+- **Discrète** : lancée au démarrage (option dans le menu de l'icône), aucune fenêtre au repos, pas d'icône dans le Dock, 0 % de processeur au repos (le réseau dort tant que rien n'arrive, aucun minuteur).
+
+## Comment ça marche (réseau local)
+
+Un seul port UDP, **47474**. Au démarrage, l'app dit « salut » en diffusion sur le réseau ; les autres répondent, et chacun garde la liste des potes vus (avec leur pseudo) dans `config.json`. Le signal et le « X a rejoint » partent en diffusion ; les réponses (reçu, accepté, refusé) partent directement à l'expéditeur.
+
+Fichier de réglages :
+- Mac : `~/Library/Application Support/fr.batsignal.lol/config.json`
+- Windows : `%APPDATA%\fr.batsignal.lol\config.json`
+
+## Développer
+
+```bash
+cd app
+npm install
+npx tauri dev                    # version de test
+npx tauri build --bundles app    # app Mac (.app)
+```
+
+Rust s'installe avec `curl https://sh.rustup.rs -sSf | sh`.
+
+**Tester seul sur un Mac** avec de faux potes (à lancer AVANT l'app) :
+
+```bash
+node tools/faux-pote.mjs --name Max --accept    # accepte tes signaux
+node tools/faux-pote.mjs --name Léo --refuse    # refuse
+node tools/faux-pote.mjs --name Sam --silent    # ne répond pas
+node tools/faux-pote.mjs --name Lux --signal    # t'envoie un signal (portail)
+node tools/faux-pote.mjs --name Lux --join      # notif « Lux a rejoint »
+```
+
+`BATSIGNAL_COOLDOWN_SECS=30` raccourcit les 5 minutes pendant les tests.
+
+## Le .exe Windows
+
+Construit automatiquement par GitHub Actions (`.github/workflows/build.yml`) à chaque envoi sur GitHub : onglet **Actions** du dépôt → dernier passage → **Artifacts** → `BatSignalLoL-Windows` (un zip avec l'installateur et une version portable). Un `.dmg` Mac est fabriqué au même endroit.
+
+## À remplacer plus tard
+
+- Le portail provisoire (`ui/overlay.html`, canvas) par la vidéo Blender à fond transparent : la balise `<video id="video">` est déjà en place.
+- Le son de réception (provisoire : « Glass » sur Mac, son de notification système sur Windows, petit carillon synthétisé dans le portail).
+- Les icônes (générées par `tools/make_icons.py`, puis `npm run icons`).

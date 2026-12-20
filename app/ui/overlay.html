@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bat Signal</title>
+<style>
+  :root {
+    --gold: #c8aa6e; --gold-light: #f0e6d2; --gold-dark: #785a28;
+    --blue: #0ac8b9; --navy: #010a13;
+  }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font-family: "Beaufort for LOL", "Cinzel", Georgia, "Times New Roman", serif; user-select: none; cursor: default; }
+  #dim { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(1,10,19,.35), rgba(1,10,19,.72));
+    opacity: 0; transition: opacity .6s ease; }
+  body.on #dim { opacity: 1; }
+  body.closing #dim { opacity: 0; transition: opacity .9s ease .5s; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  /* Emplacement de la future vidéo Blender (fond transparent). */
+  #video { position: fixed; left: 50%; top: 44%; transform: translate(-50%, -50%); max-height: 70vh; display: none; }
+
+  #ui { position: fixed; left: 0; right: 0; bottom: 9vh; text-align: center; color: var(--gold-light);
+    opacity: 0; transform: translateY(14px); transition: opacity .6s ease 1.6s, transform .6s ease 1.6s; }
+  body.on #ui { opacity: 1; transform: none; }
+  body.closing #ui { opacity: 0; transition: opacity .3s ease; }
+  .kicker { letter-spacing: .35em; font-size: 13px; color: var(--gold); text-transform: uppercase; }
+  h1 { margin: 10px 0 4px; font-size: 40px; font-weight: 700; letter-spacing: .04em;
+    text-shadow: 0 0 24px rgba(10,200,185,.35), 0 2px 0 rgba(0,0,0,.6); }
+  .sub { font-size: 18px; color: #a09b8c; margin-bottom: 28px; }
+  .buttons { display: flex; gap: 18px; justify-content: center; }
+  button { font: inherit; font-size: 16px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer;
+    padding: 14px 34px; color: var(--gold-light); background: linear-gradient(#1e2328, #0a1015);
+    border: 2px solid var(--gold-dark); box-shadow: inset 0 0 0 1px rgba(200,170,110,.15); transition: all .15s ease; }
+  button:hover { border-color: var(--gold); color: #fff; box-shadow: 0 0 18px rgba(200,170,110,.35), inset 0 0 0 1px rgba(200,170,110,.3); }
+  button.primary { border-image: linear-gradient(var(--gold-light), var(--gold-dark)) 1; background: linear-gradient(#0f3a3f, #08191d);
+    box-shadow: 0 0 22px rgba(10,200,185,.35); }
+  button.primary:hover { box-shadow: 0 0 32px rgba(10,200,185,.6); }
+  .hint { margin-top: 14px; font-size: 12px; color: #5b5a56; letter-spacing: .08em; }
+  #bye { position: fixed; left: 0; right: 0; top: 44%; text-align: center; font-size: 30px; color: var(--gold-light);
+    opacity: 0; transition: opacity .4s ease; text-shadow: 0 2px 12px #000; }
+  #placeholder { position: fixed; right: 14px; bottom: 10px; font: 11px system-ui, sans-serif; color: rgba(255,255,255,.25); }
+</style>
+</head>
+<body>
+<div id="dim"></div>
+<canvas id="c"></canvas>
+<video id="video" muted playsinline></video>
+<div id="ui">
+  <div class="kicker">Bat Signal</div>
+  <h1 id="title">Un pote t'appelle sur la Faille</h1>
+  <div class="sub">Le portail est ouvert. Tu rejoins l'escouade ?</div>
+  <div class="buttons">
+    <button class="primary" id="yes">Signal accepté</button>
+    <button id="no">Refuser</button>
+  </div>
+  <div class="hint">Entrée pour accepter · Échap pour refuser</div>
+</div>
+<div id="bye"></div>
+<div id="placeholder">portail provisoire, la vraie animation arrive</div>
+
+<script>
+const data = window.__BAT || { from: "Un pote" };
+document.getElementById("title").textContent = `${data.from} lance le Bat Signal`;
+const invoke = (cmd, args) => window.__TAURI__ ? window.__TAURI__.core.invoke(cmd, args) : Promise.resolve();
+
+/* ---------- petit son d'arrivée, synthétisé (provisoire) ---------- */
+function chime() {
+  try {
+    const ac = new AudioContext();
+    const now = ac.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, now + i * .09);
+      g.gain.linearRampToValueAtTime(.12, now + i * .09 + .02);
+      g.gain.exponentialRampToValueAtTime(.0001, now + i * .09 + 1.4);
+      o.connect(g).connect(ac.destination); o.start(now + i * .09); o.stop(now + i * .09 + 1.5);
+    });
+  } catch (e) {}
+}
+
+/* ---------- portail provisoire (canvas) ----------
+   1. un point lumineux  2. il grandit en ovale  3. oscille
+   4. tourbillon de fumée bleue, lignes dorées art déco */
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W, H, DPR;
+function resize() { DPR = devicePixelRatio || 1; W = cv.width = innerWidth * DPR; H = cv.height = innerHeight * DPR; }
+resize(); addEventListener("resize", resize);
+
+const t0 = performance.now();
+let state = "open", tEnd = 0, endKind = null;
+const smoke = Array.from({ length: 140 }, () => ({ a: Math.random() * Math.PI * 2, r: .55 + Math.random() * .5,
+  s: .2 + Math.random() * .6, z: Math.random(), size: 10 + Math.random() * 40 }));
+const ease = x => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
+
+function frame(now) {
+  const t = (now - t0) / 1000;
+  ctx.clearRect(0, 0, W, H);
+  const cx = W / 2, cy = H * .39;
+  const base = Math.min(W, H) * .19;
+
+  // taille du portail : point → ovale, puis fermeture
+  let grow = t < .5 ? ease(t / .5) * .04 : .04 + ease((t - .5) / 1.1) * .96;
+  if (state === "closing") {
+    const k = (now - tEnd) / 1000;
+    grow *= endKind === "yes" ? (k < .25 ? 1 + k * .6 : Math.max(0, 1.15 - ease((k - .25) / .55) * 1.15)) : Math.max(0, 1 - ease(k / .8));
+    if (k > 1.4) { invoke("close_window"); return; }
+  }
+  const sway = t > 1.6 && state === "open" ? Math.sin((t - 1.6) * 1.3) * .06 * Math.min(1, (t - 1.6)) : 0;
+  const rx = base * .72 * grow, ry = base * grow;
+
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(sway);
+
+  // halo
+  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, ry * 2.2 + 1);
+  halo.addColorStop(0, `rgba(10,200,185,${.35 * grow})`); halo.addColorStop(1, "rgba(10,200,185,0)");
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(0, 0, ry * 2.2 + 1, 0, 7); ctx.fill();
+
+  // intérieur : profondeur bleue (en attendant la vraie Faille)
+  ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, Math.max(rx, .1), Math.max(ry, .1), 0, 0, 7); ctx.clip();
+  const deep = ctx.createRadialGradient(0, ry * .1, 0, 0, 0, ry);
+  deep.addColorStop(0, "rgba(200,255,250,.95)"); deep.addColorStop(.18, "rgba(40,170,200,.85)");
+  deep.addColorStop(.6, "rgba(8,40,70,.9)"); deep.addColorStop(1, "rgba(2,12,24,.95)");
+  ctx.fillStyle = deep; ctx.fillRect(-rx, -ry, rx * 2, ry * 2);
+  // tourbillon dans le portail
+  ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 6; i++) {
+    ctx.strokeStyle = `rgba(120,230,255,${.08 + i * .015})`; ctx.lineWidth = 3 * DPR;
+    ctx.beginPath();
+    for (let a = 0; a < Math.PI * 2.2; a += .08) {
+      const rr = (a / (Math.PI * 2.2)) * ry * .95;
+      const ang = a + t * (1.2 + i * .15) + i;
+      ctx.lineTo(Math.cos(ang) * rr * .72, Math.sin(ang) * rr);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // fumée bleue autour
+  ctx.globalCompositeOperation = "lighter";
+  for (const p of smoke) {
+    const ang = p.a + t * p.s * (p.z > .5 ? 1 : -1);
+    const rr = p.r + Math.sin(t * .7 + p.a * 3) * .08;
+    const x = Math.cos(ang) * rx * (1 + rr * .55), y = Math.sin(ang) * ry * (1 + rr * .4);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, p.size * DPR * grow + .1);
+    g.addColorStop(0, `rgba(60,170,255,${.10 * grow})`); g.addColorStop(1, "rgba(60,170,255,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, p.size * DPR * grow + .1, 0, 7); ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  // anneau doré + motifs art déco
+  if (rx > 1) {
+    const gold = ctx.createLinearGradient(0, -ry, 0, ry);
+    gold.addColorStop(0, "#f0e6d2"); gold.addColorStop(.5, "#c8aa6e"); gold.addColorStop(1, "#785a28");
+    ctx.strokeStyle = gold; ctx.lineWidth = Math.max(2, base * .06 * grow);
+    ctx.shadowColor = "rgba(240,200,120,.6)"; ctx.shadowBlur = 20 * DPR;
+    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, 7); ctx.stroke();
+    ctx.lineWidth = Math.max(1, base * .012 * grow);
+    ctx.beginPath(); ctx.ellipse(0, 0, rx * 1.12, ry * 1.09, 0, 0, 7); ctx.stroke();
+    ctx.shadowBlur = 0;
+    // rayons qui tournent doucement
+    ctx.fillStyle = "#c8aa6e";
+    const n = 12;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + t * .15;
+      const big = i % 3 === 0;
+      const x1 = Math.cos(a) * rx * 1.16, y1 = Math.sin(a) * ry * 1.12;
+      const x2 = Math.cos(a) * rx * (big ? 1.34 : 1.24), y2 = Math.sin(a) * ry * (big ? 1.26 : 1.19);
+      ctx.strokeStyle = "#c8aa6e"; ctx.lineWidth = (big ? 4 : 2) * DPR * grow;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      if (big) { ctx.save(); ctx.translate(x2, y2); ctx.rotate(a + Math.PI / 4);
+        const s = 7 * DPR * grow; ctx.fillRect(-s / 2, -s / 2, s, s); ctx.restore(); }
+    }
+  }
+  // éclat final quand on accepte
+  if (state === "closing" && endKind === "yes") {
+    const k = (now - tEnd) / 1000;
+    const flash = Math.max(0, 1 - Math.abs(k - .9) * 3);
+    if (flash > 0) { const f = ctx.createRadialGradient(0, 0, 0, 0, 0, base * 1.6);
+      f.addColorStop(0, `rgba(220,255,255,${flash})`); f.addColorStop(1, "rgba(220,255,255,0)");
+      ctx.fillStyle = f; ctx.beginPath(); ctx.arc(0, 0, base * 1.6, 0, 7); ctx.fill(); }
+  }
+  ctx.restore();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+requestAnimationFrame(() => document.body.classList.add("on"));
+chime();
+
+function finish(accept) {
+  if (state !== "open") return;
+  state = "closing"; endKind = accept ? "yes" : "no"; tEnd = performance.now();
+  document.body.classList.add("closing");
+  const bye = document.getElementById("bye");
+  bye.textContent = accept ? "En route pour la Faille !" : "À la prochaine, invocateur";
+  bye.style.opacity = 1; setTimeout(() => bye.style.opacity = 0, 1000);
+  invoke("answer_signal", { accept });
+}
+document.getElementById("yes").onclick = () => finish(true);
+document.getElementById("no").onclick = () => finish(false);
+addEventListener("keydown", e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+</script>
+</body>
+</html>

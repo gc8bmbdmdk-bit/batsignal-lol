@@ -1,0 +1,14 @@
+{
+  "name": "batsignal-lol",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "python3 tools/make_icons.py && tauri icon src-tauri/icons/app-1024.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bat Signal LoL</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: linear-gradient(160deg, #0a1428, #010a13 70%); color: #f0e6d2;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 26px 30px; box-sizing: border-box; }
+  h1 { font-family: "Beaufort for LOL", "Cinzel", Georgia, serif; font-size: 24px; margin: 0 0 4px; color: #f0e6d2; letter-spacing: .03em; }
+  .lead { color: #a09b8c; margin: 0 0 20px; }
+  label { display: block; font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: #c8aa6e; margin-bottom: 6px; }
+  .row { display: flex; gap: 10px; }
+  input { flex: 1; font: inherit; font-size: 16px; padding: 10px 12px; color: #f0e6d2; background: #010a13;
+    border: 1px solid #785a28; outline: none; }
+  input:focus { border-color: #c8aa6e; }
+  button { font: inherit; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; padding: 10px 18px; cursor: pointer;
+    color: #f0e6d2; background: linear-gradient(#1e2328, #0a1015); border: 1px solid #c8aa6e; }
+  button:hover { box-shadow: 0 0 12px rgba(200,170,110,.4); }
+  button.link { border: none; background: none; color: #5b8fa8; padding: 0; text-transform: none; letter-spacing: 0; font-size: 12px; }
+  .msg { min-height: 20px; font-size: 13px; color: #0ac8b9; margin-top: 6px; }
+  .peers { margin-top: 18px; padding: 12px 14px; border: 1px solid #1e2328; background: rgba(1,10,19,.6); min-height: 60px; }
+  .peers ul { margin: 6px 0 0; padding-left: 18px; }
+  .muted { color: #5b5a56; font-size: 12px; }
+  .how { margin-top: 18px; font-size: 12.5px; color: #a09b8c; }
+</style>
+</head>
+<body>
+  <h1 id="h">Bat Signal LoL</h1>
+  <p class="lead" id="lead">Réglages</p>
+
+  <label for="name">Ton pseudo</label>
+  <div class="row"><input id="name" maxlength="24" autocomplete="off"><button id="save">OK</button></div>
+  <div class="msg" id="msg"></div>
+
+  <div class="peers">
+    <label>Potes trouvés sur le réseau</label>
+    <div id="peers" class="muted">Recherche…</div>
+  </div>
+
+  <div class="how" id="how"></div>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const welcome = (window.__SETTINGS || {}).welcome;
+const mac = navigator.userAgent.includes("Mac");
+if (welcome) {
+  document.getElementById("h").textContent = "Bienvenue sur Bat Signal";
+  document.getElementById("lead").textContent = "Choisis le pseudo que tes potes verront. L'app reste ensuite cachée dans " +
+    (mac ? "la barre des menus." : "la zone de notification, en bas à droite.");
+}
+document.getElementById("how").innerHTML = mac
+  ? "<b>Pour lancer le signal :</b> ouvre l'app Bat Signal LoL (Spotlight, Launchpad), ou clique sur l'icône du portail dans la barre des menus."
+  : "<b>Pour lancer le signal :</b> double-clique sur le raccourci Bat Signal LoL du bureau, ou clique sur l'icône du portail près de l'horloge.";
+
+async function load() {
+  const s = await invoke("get_settings");
+  const input = document.getElementById("name");
+  if (!input.value) input.value = s.name;
+  const p = document.getElementById("peers");
+  p.innerHTML = s.peers.length
+    ? "<ul>" + s.peers.map(n => `<li>${n.replace(/[<&]/g, c => ({ "<": "&lt;", "&": "&amp;" }[c]))}</li>`).join("") + "</ul>" +
+      '<button class="link" id="forget">Oublier la liste et rechercher à nouveau</button>'
+    : "Personne pour l'instant. Tes potes apparaîtront ici quand ils lanceront l'app sur le même réseau.";
+  const f = document.getElementById("forget");
+  if (f) f.onclick = async () => { await invoke("forget_peers"); setTimeout(load, 1500); };
+}
+async function save() {
+  const msg = document.getElementById("msg");
+  try {
+    await invoke("save_name", { name: document.getElementById("name").value });
+    msg.textContent = welcome ? "C'est noté ! Tu peux fermer cette fenêtre." : "Pseudo enregistré.";
+  } catch (e) { msg.textContent = e; }
+}
+document.getElementById("save").onclick = save;
+document.getElementById("name").addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+load(); setInterval(load, 3000);
+</script>
+</body>
+</html>

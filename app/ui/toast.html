@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bat Signal</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; cursor: default; }
+  .toast { position: absolute; inset: 6px; display: flex; align-items: center; gap: 14px; padding: 0 18px 0 14px;
+    background: linear-gradient(135deg, #0a1428 0%, #010a13 70%); color: #f0e6d2;
+    border: 2px solid transparent; border-image: linear-gradient(160deg, #f0e6d2, #c8aa6e 35%, #785a28) 1;
+    box-shadow: 0 6px 24px rgba(0,0,0,.55), inset 0 0 0 1px rgba(1,10,19,.9), inset 0 0 22px rgba(10,200,185,.08);
+    font-family: "Beaufort for LOL", "Cinzel", Georgia, serif;
+    transform: translateX(110%); animation: in .45s cubic-bezier(.2,.9,.3,1.1) forwards, out .4s ease-in 4.6s forwards; }
+  /* liseré doré façon fenêtre du client LoL */
+  .toast::before { content: ""; position: absolute; left: 10px; right: 10px; top: -2px; height: 2px;
+    background: linear-gradient(90deg, transparent, #f0e6d2, transparent); }
+  .icon { width: 46px; height: 46px; flex: none; border-radius: 50%; display: grid; place-items: center;
+    border: 2px solid #c8aa6e; background: radial-gradient(circle, #8ff4ff 0%, #0ac8b9 30%, #06303a 75%);
+    box-shadow: 0 0 14px rgba(10,200,185,.55); font-size: 24px; color: #f0e6d2; }
+  .kind-sent .icon, .kind-info .icon { background: radial-gradient(circle, #fff2c8 0%, #c8aa6e 40%, #3a2a10 80%); box-shadow: 0 0 14px rgba(200,170,110,.5); }
+  .title { font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: #c8aa6e; margin-bottom: 4px; }
+  .text { font-size: 17px; font-weight: 700; line-height: 1.25; }
+  @keyframes in { to { transform: none; } }
+  @keyframes out { to { transform: translateX(110%); opacity: 0; } }
+</style>
+</head>
+<body>
+<div class="toast" id="t">
+  <div class="icon" id="i"></div>
+  <div><div class="title" id="h"></div><div class="text" id="x"></div></div>
+</div>
+<script>
+const d = window.__TOAST || { title: "Escouade", text: "Test a rejoint l'escouade", kind: "joined" };
+document.getElementById("h").textContent = d.title;
+document.getElementById("x").textContent = d.text;
+document.getElementById("t").classList.add("kind-" + d.kind);
+document.getElementById("i").textContent = { joined: "⚔", sent: "✦", info: "⏳" }[d.kind] || "✦";
+const close = () => window.__TAURI__ && window.__TAURI__.core.invoke("close_window");
+setTimeout(close, 5100);
+document.body.onclick = close;
+</script>
+</body>
+</html>
