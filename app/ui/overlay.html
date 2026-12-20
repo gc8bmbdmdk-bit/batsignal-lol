@@ -217,6 +217,10 @@ addEventListener("keydown", e => {
 // Appelés par l'app : réponse donnée depuis l'icône, ou 5 minutes écoulées sans réponse.
 window.batAnswer = accept => choisir(accept ? "accepte" : "refuse");
 window.batTimeout = () => choisir("timeout");
+// Démo filmée (version de test) : clic automatique sur un bouton, ex. « accepte 14 ».
+const [demoKind, demoAt] = String(data.demo || params.get("demo") || "").split(/\s+/);
+if (demoKind === "accepte" || demoKind === "refuse")
+  setTimeout(() => document.getElementById(demoKind === "accepte" ? "yes" : "no").click(), (+demoAt || 14) * 1000);
 // Test dans un navigateur : overlay.html?timeout=20
 if (params.has("timeout")) setTimeout(window.batTimeout, +params.get("timeout") * 1000);
 

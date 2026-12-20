@@ -351,7 +351,14 @@ fn open_overlay(app: &AppHandle, from_name: &str) {
         let _ = w.destroy();
     }
     let (x, y, w, h) = target_screen(app).unwrap_or((0.0, 0.0, 1440.0, 900.0));
-    let data = serde_json::json!({ "from": from_name });
+    // Test seulement : BATSIGNAL_DEMO=<fichier> contenant « accepte 14 » ou « refuse 14 »
+    // fait cliquer le bouton tout seul au bout de 14 s (pour filmer la démo sans toucher la souris).
+    let demo = if cfg!(debug_assertions) {
+        std::env::var("BATSIGNAL_DEMO").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let data = serde_json::json!({ "from": from_name, "demo": demo.trim() });
     let built = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
         .title("Bat Signal")
         .decorations(false)
