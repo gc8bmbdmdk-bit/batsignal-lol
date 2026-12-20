@@ -72,6 +72,7 @@
    la 1re image d'une fin est identique à l'image de repos, donc on affiche la fin à la place
    de cette image : pas de saut. Le repos 0 (image 0) est aussi la fin de l'intro. */
 const FPS = 30, PERIODE = 120, IMAGES_BOUCLE = 960;
+const INTRO_PRET = 200;   // image de l'intro (sur 269) à partir de laquelle on prépare la boucle
 const params = new URLSearchParams(location.search);
 const data = Object.assign({ from: "Un pote" }, window.__BAT || {});
 const invoke = (cmd, args) => window.__TAURI__ ? window.__TAURI__.core.invoke(cmd, args) : Promise.resolve();
@@ -92,9 +93,17 @@ const FICHIERS = {
 const V = {};
 for (const k of Object.keys(FICHIERS)) V[k] = document.getElementById(k);
 V.boucle.loop = true;
-function prep(k) {
+// Chaque fichier est lu en entier en mémoire (blob) avant d'être confié au lecteur : lu en
+// streaming depuis l'app, le HEVC pouvait manquer de données et figer l'intro quelques secondes.
+const blobs = {};
+function fichier(k) {
+  return blobs[k] ||= fetch(`video/${FICHIERS[k]}_transparent.${EXT}`)
+    .then(r => r.blob()).then(b => URL.createObjectURL(b))
+    .catch(e => { log("blob impossible", k, e); return `video/${FICHIERS[k]}_transparent.${EXT}`; });
+}
+async function prep(k) {
   const v = V[k];
-  if (!v.getAttribute("src")) { v.src = `video/${FICHIERS[k]}_transparent.${EXT}`; v.load(); }
+  if (!v.getAttribute("src")) { v.src = await fichier(k); v.load(); }
   return v;
 }
 
@@ -118,12 +127,11 @@ function eachFrame(v, cb) {
 // Prête une vidéo : décodée et posée sur sa 1re image, pour démarrer sans image noire.
 const prets = new Map();
 function warm(v) {
-  if (!v.getAttribute("src")) prep(v.id);
   if (prets.has(v)) return prets.get(v);
-  const p = new Promise(res => {
+  const p = prep(v.id).then(() => new Promise(res => {
     const go = () => v.play().then(() => { v.pause(); v.currentTime = 0; }).catch(() => {}).finally(res);
     if (v.readyState >= 2) go(); else v.addEventListener("loadeddata", go, { once: true });
-  });
+  }));
   prets.set(v, p);
   return p;
 }
@@ -152,15 +160,17 @@ const debut = performance.now();
 async function start() {
   document.body.classList.add("on");
   chime();
+  // Lecture disque des autres fichiers en tâche de fond (pas de décodage, donc sans gêner l'intro).
+  const lecture = Object.keys(FICHIERS).reduce((p, k) => p.then(() => fichier(k)), Promise.resolve());
   await warm(V.intro);
   await swap(null, V.intro);
   log("intro");
   V.intro.addEventListener("ended", finIntro, { once: true });
-  // Puis, une à une pendant l'intro : la boucle, et les fins (prêtes bien avant le 1er repos).
-  await apresImages(V.intro, 20);
+  await lecture;
+  log("fichiers en mémoire");
+  // Décodage de la boucle seulement vers la fin de l'intro, pour ne pas lui voler le décodeur.
+  await new Promise(res => { const stop = eachFrame(V.intro, f => { if (f >= INTRO_PRET) { stop(); res(); } }); V.intro.addEventListener("ended", res, { once: true }); });
   await warm(V.boucle);
-  for (const k of ["accepte", "refuse", "timeout"]) await warm(V[k]);
-  log("fins prêtes");
 }
 
 async function finIntro() {
@@ -171,6 +181,10 @@ async function finIntro() {
   await swap(V.intro, V.boucle);
   log("boucle d'attente");
   document.body.classList.add("ask");
+  // Les fins, une à une : prêtes bien avant le 1er repos (4 s plus tard).
+  await apresImages(V.boucle, 10);
+  for (const k of ["accepte", "refuse", "timeout"]) await warm(V[k]);
+  log("fins prêtes");
 }
 
 // La réponse tombe : on attend le prochain repos de la boucle.
