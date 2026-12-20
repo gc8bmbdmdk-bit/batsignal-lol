@@ -283,8 +283,9 @@ fn on_incoming(app: &AppHandle, sig: String, from_name: String) {
         if g.incoming.as_ref().map(|i| i.sig == sig).unwrap_or(false) {
             g.incoming = None;
             drop(g);
+            // Le portail joue sa séquence « timeout » au prochain repos, puis se ferme seul.
             if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.destroy();
+                let _ = w.eval("window.batTimeout && batTimeout()");
             }
             refresh_tray(&app);
         }
@@ -625,8 +626,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "send" => send_signal(app),
         "accept" | "refuse" => {
             answer(app, id == "accept");
+            // Réponse depuis l'icône : le portail joue la fin choisie, puis se ferme seul.
             if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.destroy();
+                let js = if id == "accept" { "batAnswer(true)" } else { "batAnswer(false)" };
+                let _ = w.eval(&format!("window.batAnswer && {js}"));
             }
         }
         "settings" => open_settings(app, false),

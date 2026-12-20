@@ -6,7 +6,8 @@ Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barr
 
 - **Envoi** : double-clic sur le raccourci du bureau (Windows) ou ouverture de l'app (Mac) = signal envoyé à tous les potes du réseau + petite notif « Signal envoyé ». Aussi possible depuis l'icône (« Lancer le signal »).
 - **Anti-spam** : impossible de relancer pendant 5 minutes (l'icône devient un anneau vide, et une notif « Patience » s'affiche si on essaie).
-- **Réception** : superposition plein écran, léger assombrissement, portail provisoire animé (en attendant la vidéo Blender), boutons « Signal accepté » / « Refuser » (Entrée / Échap).
+- **Réception** : superposition plein écran, léger assombrissement, portail Blitzcrank (vidéos Blender transparentes), boutons « Accepter » / « Refuser » sous Blitzcrank (Entrée / Échap).
+  Enchaînement : intro une fois → boucle d'attente de 32 s → fin « accepte », « refuse » ou « timeout » (5 min sans réponse). La réponse attend le prochain point de repos de la boucle (toutes les 4 s, voir `ui/video/portail_e3_reperes.json`) pour enchaîner la fin sans saut ; les fins sont préchargées.
 - **Déjà en plein écran** (jeu, film) : juste un petit son. On peut répondre depuis l'icône (« Accepter » / « Refuser »).
 - **Acceptation** : tous les autres reçoivent une notif en haut à droite, style fenêtre LoL, avec un message qui varie (« X a rejoint l'escouade », « X débarque sur la Faille »…).
 - **Suivi** : un clic sur l'icône ouvre le panneau Hextech : bouton « Lancer le signal » (avec compte à rebours des 5 minutes), réponse de chaque pote (a rejoint, a refusé, a vu le signal, pas de réponse), pseudo, lancement au démarrage, quitter. Le refus n'est visible que par l'expéditeur.
@@ -39,6 +40,7 @@ Fichier de réglages :
 ```bash
 cd app
 npm install
+tools/preparer_videos.sh         # copie les vidéos du portail dans ui/video (+ HEVC alpha sur Mac)
 npx tauri dev                    # version de test
 npx tauri build --bundles app    # app Mac (.app)
 ```

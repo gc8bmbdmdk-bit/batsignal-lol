@@ -1,0 +1,64 @@
+{
+  "fps": 30,
+  "video_boucle": "portail_e3_2_attente_boucle_transparent.webm",
+  "images_boucle": 960,
+  "duree_boucle_s": 32.0,
+  "periode_s": 4.0,
+  "attente_max_avant_bascule_s": 4.0,
+  "regle": "Quand une reponse arrive, finir la boucle jusqu'au prochain repere (image_boucle multiple de 120), puis enchainer la 1re image de la fin. Le repere 0 = debut de boucle = fin de l'intro (l'image 960 n'existe pas : c'est le repere 0 du tour suivant).",
+  "reperes": [
+    {
+      "repere": 0,
+      "image_boucle": 0,
+      "temps_s": 0.0,
+      "image_blend": 270
+    },
+    {
+      "repere": 1,
+      "image_boucle": 120,
+      "temps_s": 4.0,
+      "image_blend": 390
+    },
+    {
+      "repere": 2,
+      "image_boucle": 240,
+      "temps_s": 8.0,
+      "image_blend": 510
+    },
+    {
+      "repere": 3,
+      "image_boucle": 360,
+      "temps_s": 12.0,
+      "image_blend": 630
+    },
+    {
+      "repere": 4,
+      "image_boucle": 480,
+      "temps_s": 16.0,
+      "image_blend": 750
+    },
+    {
+      "repere": 5,
+      "image_boucle": 600,
+      "temps_s": 20.0,
+      "image_blend": 870
+    },
+    {
+      "repere": 6,
+      "image_boucle": 720,
+      "temps_s": 24.0,
+      "image_blend": 990
+    },
+    {
+      "repere": 7,
+      "image_boucle": 840,
+      "temps_s": 28.0,
+      "image_blend": 1110
+    }
+  ],
+  "fins": {
+    "accepte": "portail_e3_3_accepte_transparent.webm",
+    "refuse": "portail_e3_4_refuse_transparent.webm",
+    "timeout": "portail_e3_5_timeout_transparent.webm"
+  }
+}
