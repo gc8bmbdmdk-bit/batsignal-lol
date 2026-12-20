@@ -14,8 +14,10 @@ for s in 1_intro 2_attente_boucle 3_accepte 4_refuse 5_timeout; do
   if [[ "$(uname)" == "Darwin" ]]; then
     echo "HEVC alpha : $f.mov"
     # libvpx-vp9 en décodage, sinon ffmpeg perd le canal alpha du WebM.
-    ffmpeg -v error -y -c:v libvpx-vp9 -i "$DST/$f.webm" -an \
-      -c:v hevc_videotoolbox -alpha_quality 0.75 -b:v 10M -tag:v hvc1 -pix_fmt bgra "$DST/$f.mov"
+    # Le WebM est en alpha « droit » ; WebKit lit l'alpha HEVC comme prémultiplié :
+    # sans premultiply, les bords semi-transparents (halo doré) ressortent blanchâtres et crénelés.
+    ffmpeg -v error -y -c:v libvpx-vp9 -i "$DST/$f.webm" -an -vf "format=rgba,premultiply=inplace=1" \
+      -c:v hevc_videotoolbox -alpha_quality 1 -b:v 10M -tag:v hvc1 -pix_fmt bgra "$DST/$f.mov"
   fi
 done
 ls -lh "$DST"
