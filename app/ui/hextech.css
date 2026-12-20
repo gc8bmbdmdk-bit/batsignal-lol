@@ -1,0 +1,77 @@
+/* Bat Signal LoL : style Hextech commun à toutes les fenêtres.
+   Inspiré de « Hextech Visual Design // Wild Rift » (Behance) :
+   bleu nuit profond, filets dorés art déco, losanges, lueur bleu hextech. */
+
+@font-face { font-family: "Cinzel"; font-weight: 500; src: url("fonts/Cinzel-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Cinzel"; font-weight: 700; src: url("fonts/Cinzel-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Mulish"; font-weight: 200 1000; src: url("fonts/Mulish-Regular.ttf") format("truetype"); }
+
+:root {
+  --navy-0: #010a13;
+  --navy-1: #0a1428;
+  --navy-2: #0f1f33;
+  --gold-hi: #f0e6d2;
+  --gold: #c8aa6e;
+  --gold-lo: #785a28;
+  --hex: #0ac8b9;       /* bleu hextech */
+  --hex-hi: #8ff4ff;
+  --hex-lo: #0a323c;
+  --red: #e84057;
+  --text: #cdbe91;
+  --muted: #8a8472;
+  --serif: "Cinzel", "Beaufort for LOL", Georgia, "Times New Roman", serif;
+  --sans: "Mulish", "Spiegel", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; cursor: default;
+  font-family: var(--sans); color: var(--text); -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+
+/* ----- cadre art déco : un <svg> est dessiné par hextech.js dans l'élément .hx ----- */
+.hx { position: relative; isolation: isolate; }
+.hx > svg.hx-frame { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; overflow: visible;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, .6)) drop-shadow(0 0 10px rgba(10, 200, 185, .16)); }
+.hx-frame .draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.hx.intro .hx-frame .draw { animation: hx-draw .9s cubic-bezier(.4, .1, .2, 1) .08s backwards; }
+@keyframes hx-draw { from { stroke-dashoffset: 1; } }
+.hx.intro .hx-frame .fade { animation: hx-fade .5s ease .6s backwards; }
+@keyframes hx-fade { from { opacity: 0; } }
+
+/* ----- textes ----- */
+.gold-text { font-family: var(--serif); font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  background: linear-gradient(180deg, var(--gold-hi) 0%, var(--gold) 55%, #a07c3a 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.kicker { font-family: var(--serif); font-weight: 500; font-size: 10.5px; letter-spacing: .32em; text-transform: uppercase; color: var(--gold); }
+
+/* séparateur filet + losange */
+.rule { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(200, 170, 110, .55), transparent); }
+.rule i { width: 6px; height: 6px; background: var(--gold); transform: rotate(45deg); box-shadow: 0 0 8px rgba(200, 170, 110, .6); }
+
+/* ----- boutons : angles coupés, liseré doré ----- */
+.btn { --c: 8px; position: relative; isolation: isolate; border: 0; cursor: pointer; padding: 11px 20px;
+  font-family: var(--serif); font-weight: 700; font-size: 12.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold-hi);
+  background: linear-gradient(160deg, var(--gold-hi), var(--gold) 35%, var(--gold-lo) 80%);
+  clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+  transition: filter .15s ease, transform .1s ease; }
+.btn::before { content: ""; position: absolute; inset: 2px; z-index: -1;
+  background: linear-gradient(180deg, #1e2832, #0a1118);
+  clip-path: polygon(calc(var(--c) - 1px) 0, calc(100% - var(--c) + 1px) 0, 100% calc(var(--c) - 1px), 100% calc(100% - var(--c) + 1px), calc(100% - var(--c) + 1px) 100%, calc(var(--c) - 1px) 100%, 0 calc(100% - var(--c) + 1px), 0 calc(var(--c) - 1px));
+  transition: background .15s ease; }
+.btn:hover { filter: brightness(1.18); }
+.btn:active { transform: translateY(1px); }
+.btn.primary::before { background: linear-gradient(180deg, #11555c, #082a30); }
+.btn.primary:hover::before { background: linear-gradient(180deg, #187880, #0a3a42); }
+.btn.danger::before { background: linear-gradient(180deg, #2b1620, #150a10); }
+.btn:disabled { cursor: default; filter: grayscale(.9) brightness(.65); transform: none; }
+.btn:focus-visible { outline: 1px dashed var(--gold-hi); outline-offset: 2px; }
+
+/* bouton de fermeture rond-losange */
+.x { width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; color: var(--gold); background: none; border: 0; padding: 0; }
+.x svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; }
+.x:hover { color: var(--gold-hi); filter: drop-shadow(0 0 6px rgba(200, 170, 110, .8)); }
+
+/* étincelles hextech (décor léger, animé seulement quand la fenêtre est ouverte) */
+.spark { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: var(--hex-hi); box-shadow: 0 0 6px 1px rgba(10, 200, 185, .8);
+  opacity: 0; animation: spark 3.4s ease-in-out infinite; pointer-events: none; }
+@keyframes spark { 0% { opacity: 0; transform: translateY(6px) scale(.6); } 25% { opacity: .9; } 100% { opacity: 0; transform: translateY(-26px) scale(1.1); } }

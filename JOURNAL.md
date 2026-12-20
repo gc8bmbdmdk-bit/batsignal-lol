@@ -56,6 +56,13 @@
 - Tests sur le Mac avec un outil de « faux potes » (`app/tools/faux-pote.mjs`) : accepté, refusé, silencieux et réception du portail fonctionnent.
 - **Windows** : le .exe est fabriqué par GitHub Actions dans le dépôt privé `gc8bmbdmdk-bit/batsignal-lol` (onglet Actions → Artifacts). Un .dmg Mac y est aussi fabriqué.
 
+### Fenêtres en style Hextech
+- Référence : galerie Behance « Hextech Visual Design // Wild Rift » (bleu nuit, filets dorés art déco, losanges, lueur bleu hextech).
+- Refaites : notifications (rejoint / « Signal envoyé » / « Patience »), fenêtre de bienvenue et réglages, et un **panneau de l'icône** qui remplace le menu natif (qu'on ne peut pas habiller).
+- Panneau : bouton « Lancer le signal » avec compte à rebours, barre des 5 minutes, statut de chaque pote (a rejoint / a refusé / a vu / pas de réponse), appel entrant avec Accepter / Refuser quand on est en plein écran, pseudo, lancement au démarrage, quitter.
+- Polices incluses dans l'app : Cinzel et Mulish (licence libre OFL).
+- Non testé sur vrai Windows / Mac pour l'instant : à vérifier avec le .exe et le .dmg construits par GitHub (position du panneau près de l'icône, fermeture au clic ailleurs).
+
 ## Prochaines étapes
 - Terminer l'essai 2 de l'animation.
 - Tester l'app V1 en vrai avec 2 PC sur le même réseau (Windows : autoriser l'app dans le pare-feu au premier lancement, réseau « privé »).

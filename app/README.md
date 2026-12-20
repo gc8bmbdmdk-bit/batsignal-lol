@@ -9,8 +9,20 @@ Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barr
 - **Réception** : superposition plein écran, léger assombrissement, portail provisoire animé (en attendant la vidéo Blender), boutons « Signal accepté » / « Refuser » (Entrée / Échap).
 - **Déjà en plein écran** (jeu, film) : juste un petit son. On peut répondre depuis l'icône (« Accepter » / « Refuser »).
 - **Acceptation** : tous les autres reçoivent une notif en haut à droite, style fenêtre LoL, avec un message qui varie (« X a rejoint l'escouade », « X débarque sur la Faille »…).
-- **Suivi** : pendant 5 minutes, le menu de l'icône montre la réponse de chaque pote : ✅ accepté, ❌ refusé, 👀 a vu le signal, 💤 pas de réponse. Le refus n'est visible que par l'expéditeur.
+- **Suivi** : un clic sur l'icône ouvre le panneau Hextech : bouton « Lancer le signal » (avec compte à rebours des 5 minutes), réponse de chaque pote (a rejoint, a refusé, a vu le signal, pas de réponse), pseudo, lancement au démarrage, quitter. Le refus n'est visible que par l'expéditeur.
 - **Discrète** : lancée au démarrage (option dans le menu de l'icône), aucune fenêtre au repos, pas d'icône dans le Dock, 0 % de processeur au repos (le réseau dort tant que rien n'arrive, aucun minuteur).
+
+## Style Hextech des fenêtres
+
+Inspiré de « Hextech Visual Design // Wild Rift » (Behance) : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tout est dans `ui/` :
+
+- `hextech.css` : couleurs, polices (Cinzel pour les titres, Mulish pour le texte, dans `ui/fonts/`), boutons à angles coupés, séparateurs.
+- `hextech.js` : dessine le cadre doré en SVG autour d'un élément (`HX.frame(el)`).
+- `toast.html` : notifications en haut à droite (« X a rejoint l'escouade », « Signal envoyé », « Patience »).
+- `panel.html` : panneau de l'icône. Il remplace l'ancien menu natif (qu'on ne peut pas styler) ; il se ferme quand on clique ailleurs.
+- `settings.html` : fenêtre de bienvenue / pseudo, sans bordure système.
+
+`ui/overlay.html` (le portail plein écran) n'est pas touché ici : il est repris avec les animations vidéo.
 
 ## Comment ça marche (réseau local)
 
