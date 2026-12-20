@@ -20,8 +20,11 @@
   .lead b { color: var(--gold-hi); font-weight: 700; }
 
   .btn.big { width: 100%; padding: 14px 20px; font-size: 14px; --c: 10px; }
-  .cool { margin-top: 10px; height: 5px; position: relative; background: #07121c; clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 50%, calc(100% - 3px) 100%, 3px 100%, 0 50%); box-shadow: inset 0 0 0 1px rgba(200, 170, 110, .35); }
-  .cool i { position: absolute; left: 1px; top: 1px; bottom: 1px; background: linear-gradient(90deg, var(--gold-lo), var(--gold), var(--gold-hi)); transition: width 1s linear; }
+  /* barre d'énergie hextech : temps restant avant de pouvoir relancer */
+  .cool { margin-top: 12px; height: 8px; position: relative; background: #04111a; clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%); box-shadow: inset 0 0 0 1px rgba(10, 200, 185, .5); }
+  .cool i { position: absolute; left: 2px; top: 2px; bottom: 2px; transition: width 1s linear;
+    background: linear-gradient(90deg, #0a6f7d, #0ac8b9 60%, #bffaff); }
+  .cool i::after { content: ""; position: absolute; right: -2px; top: -3px; bottom: -3px; width: 8px; background: radial-gradient(circle, #fff, rgba(143, 244, 255, .0) 70%); animation: breathe 1.4s ease-in-out infinite; }
 
   .incoming { position: relative; margin-bottom: 12px; padding: 12px 14px 14px; text-align: center; border: 1px solid rgba(10, 200, 185, .55);
     background: radial-gradient(ellipse at 50% 0, rgba(10, 200, 185, .22), rgba(1, 10, 19, .4) 70%); clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px); }
@@ -41,9 +44,8 @@
   .st-accepted .av { box-shadow: 0 0 0 1.5px var(--hex), 0 0 0 3px rgba(1, 10, 19, .9), 0 0 10px 2px rgba(10, 200, 185, .45); }
   .st-refused .av { box-shadow: 0 0 0 1.5px var(--red), 0 0 0 3px rgba(1, 10, 19, .9); }
   .nm { flex: 1; min-width: 0; font-weight: 700; font-size: 13.5px; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
-  .pill svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .st-accepted .pill { color: var(--hex-hi); }
+  .pill { display: flex; align-items: center; gap: 9px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
+    .st-accepted .pill { color: var(--hex-hi); }
   .st-refused .pill { color: #ff7b8d; }
   .st-seen .pill { color: var(--gold); animation: breathe 1.6s ease-in-out infinite; }
   .st-none .pill, .st-idle .pill { color: var(--muted); font-weight: 600; }
@@ -83,7 +85,7 @@
     <div class="head-txt"><div class="kicker">Bat Signal</div><div class="state gold-text" id="state"></div></div>
   </header>
   <p class="lead" id="lead"></p>
-  <div class="rule"><i></i></div>
+  <div class="rule chev"><i></i></div>
   <div id="inc"></div>
   <button class="btn primary big" id="send"></button>
   <div class="cool" id="cool" hidden><i id="cool-i"></i></div>
@@ -131,7 +133,7 @@ function render(v) {
     : "Un clic et tout l'escouade reçoit l'appel pour rejoindre la Faille.";
 
   $("inc").innerHTML = v.incoming
-    ? `<div class="incoming"><div class="kicker">Appel entrant</div><div class="who">${esc(v.incoming)} t'appelle sur la Faille !</div>
+    ? `<div class="incoming"><div class="kicker">◆ Appel entrant ◆</div><div class="who">${esc(v.incoming)} t'appelle sur la Faille !</div>
        <div class="duo"><button class="btn primary" data-act="accept">Accepter</button><button class="btn danger" data-act="refuse">Refuser</button></div></div>`
     : "";
 
@@ -148,7 +150,7 @@ function render(v) {
   } else {
     $("squad").innerHTML = "<ul>" + v.peers.map(p => {
       const [ic, txt] = LABEL[p.status] || LABEL.idle;
-      return `<li class="st-${p.status}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? svg(ic) : ""}${txt}</span></li>`;
+      return `<li class="st-${p.status}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? `<span class="dm">${svg(ic)}</span>` : ""}${txt}</span></li>`;
     }).join("") + "</ul>" + (v.peers.some(p => p.status === "refused") ? '<div class="note">Les refus ne sont visibles que par toi.</div>' : "");
   }
   $("me").innerHTML = `${svg("pen")}<span>Pseudo : <b>${esc(v.name)}</b></span>`;

@@ -13,6 +13,10 @@
     const id = "hxg" + (++uid);
     const svg = el("svg", { class: "hx-frame", "aria-hidden": "true" });
     host.classList.add("hx");
+    host.style.setProperty("--cut", opts.cut + "px");
+    const smoke = document.createElement("div");
+    smoke.className = "smoke"; smoke.append(document.createElement("i"));
+    host.prepend(smoke);
     host.prepend(svg);
 
     function draw() {
@@ -29,17 +33,35 @@
       glow.append(el("stop", { offset: "0", "stop-color": opts.accent, "stop-opacity": ".22" }));
       glow.append(el("stop", { offset: "1", "stop-color": opts.accent, "stop-opacity": "0" }));
       defs.append(gold, bg, glow);
+      const clip = el("clipPath", { id: id + "c" });
+      clip.append(el("path", { d: oct(1, 1, w - 2, h - 2, c) }));
+      const corners = el("clipPath", { id: id + "k" });
+      [[-6, -6], [w - 44, -6], [-6, h - 44], [w - 44, h - 44]].forEach(([x, y]) => corners.append(el("rect", { x, y, width: 50, height: 50 })));
+      defs.append(clip, corners);
       svg.append(defs);
 
       // fond
       svg.append(el("path", { d: oct(1, 1, w - 2, h - 2, c), fill: `url(#${id}b)` }));
       svg.append(el("path", { d: oct(1, 1, w - 2, h - 2, c), fill: `url(#${id}r)` }));
+      // les trois formes du langage Hextech (carré, losange, cercle), gravées en filigrane
+      if (opts.watermark !== false) {
+        const g = el("g", { "clip-path": `url(#${id}c)`, fill: "none", stroke: "#c8aa6e", "stroke-opacity": ".07", "stroke-width": "1.2" });
+        const cx = w * .82, cy = h * .8, r = Math.min(w, h) * .34;
+        g.append(el("circle", { cx, cy, r }));
+        g.append(el("circle", { cx, cy, r: r * .78, "stroke-dasharray": "2 5" }));
+        g.append(el("path", { d: diamond(cx, cy, r * 1.05) }));
+        g.append(el("rect", { x: cx - r * .74, y: cy - r * .74, width: r * 1.48, height: r * 1.48 }));
+        svg.append(g);
+      }
       // filet extérieur doré
       svg.append(el("path", { d: oct(1, 1, w - 2, h - 2, c), fill: "none", stroke: `url(#${id}g)`, "stroke-width": "2", class: "draw", pathLength: "1" }));
       // filet intérieur fin
       const i = 6;
       svg.append(el("path", { d: oct(1 + i, 1 + i, w - 2 - 2 * i, h - 2 - 2 * i, Math.max(c - 4, 4)),
         fill: "none", stroke: "#c8aa6e", "stroke-opacity": ".42", "stroke-width": "1", class: "draw fade", pathLength: "1" }));
+      // équerres de métal aux quatre coins (fer forgé, sans toucher au reste du cadre)
+      svg.append(el("path", { d: oct(-3, -3, w + 6, h + 6, c + 4), fill: "none", stroke: "#f0e6d2", "stroke-opacity": ".85", "stroke-width": "1.3",
+        "clip-path": `url(#${id}k)`, class: "fade" }));
       if (opts.ornament) {
         // losanges aux 4 coins coupés
         const k = c / 2 + 1;

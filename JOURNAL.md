@@ -60,6 +60,7 @@
 - Référence : galerie Behance « Hextech Visual Design // Wild Rift » (bleu nuit, filets dorés art déco, losanges, lueur bleu hextech).
 - Refaites : notifications (rejoint / « Signal envoyé » / « Patience »), fenêtre de bienvenue et réglages, et un **panneau de l'icône** qui remplace le menu natif (qu'on ne peut pas habiller).
 - Panneau : bouton « Lancer le signal » avec compte à rebours, barre des 5 minutes, statut de chaque pote (a rejoint / a refusé / a vu / pas de réponse), appel entrant avec Accepter / Refuser quand on est en plein écran, pseudo, lancement au démarrage, quitter.
+- 2e passe, en suivant la galerie Behance « League of Legends Hextech Visual Identity » : les trois formes du langage Hextech (carré, losange, cercle) en filigrane et en puces, « Hextech Metal » (équerres dorées aux coins, boutons or à extrémités en losange), « Hextech Magic » réservé à l'action principale (bouton bleu énergisé, barre d'énergie du compte à rebours), minuteur façon « Finding Match » sur les notifications, fumée bleue en filaments (`ui/smoke.png`, générée par `tools/make_smoke.py`).
 - Polices incluses dans l'app : Cinzel et Mulish (licence libre OFL).
 - Non testé sur vrai Windows / Mac pour l'instant : à vérifier avec le .exe et le .dmg construits par GitHub (position du panneau près de l'icône, fermeture au clic ailleurs).
 

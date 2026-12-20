@@ -14,9 +14,11 @@ Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barr
 
 ## Style Hextech des fenêtres
 
-Inspiré de « Hextech Visual Design // Wild Rift » (Behance) : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tout est dans `ui/` :
+Inspiré de « Hextech Visual Design // Wild Rift » et « League of Legends Hextech Visual Identity » (Behance) : métal doré (boutons or, équerres), magie bleue réservée à l'action principale, formes carré / losange / cercle.
+Couleurs : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tout est dans `ui/` :
 
 - `hextech.css` : couleurs, polices (Cinzel pour les titres, Mulish pour le texte, dans `ui/fonts/`), boutons à angles coupés, séparateurs.
+- `smoke.png` : fumée bleue en filaments, générée par `tools/make_smoke.py`.
 - `hextech.js` : dessine le cadre doré en SVG autour d'un élément (`HX.frame(el)`).
 - `toast.html` : notifications en haut à droite (« X a rejoint l'escouade », « Signal envoyé », « Patience »).
 - `panel.html` : panneau de l'icône. Il remplace l'ancien menu natif (qu'on ne peut pas styler) ; il se ferme quand on clique ailleurs.

@@ -46,24 +46,37 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 /* séparateur filet + losange */
 .rule { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
 .rule::before, .rule::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(200, 170, 110, .55), transparent); }
+.rule.chev i { width: 22px; height: 9px; background: none; transform: none; box-shadow: none; margin: 0 2px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 10'%3E%3Cpath d='M1 1 12 9 23 1' fill='none' stroke='%23c8aa6e' stroke-width='1.3'/%3E%3C/svg%3E") center/contain no-repeat; }
 .rule i { width: 6px; height: 6px; background: var(--gold); transform: rotate(45deg); box-shadow: 0 0 8px rgba(200, 170, 110, .6); }
 
-/* ----- boutons : angles coupés, liseré doré ----- */
-.btn { --c: 8px; position: relative; isolation: isolate; border: 0; cursor: pointer; padding: 11px 20px;
+/* ----- boutons -----
+   Deux familles, comme dans le client LoL :
+   - or (« Hextech Metal ») : boutons secondaires, extrémités en losange ;
+   - bleu (« Hextech Magic ») : réservé à l'action principale, bord énergisé qui s'anime. */
+.btn { --p: 13px; position: relative; isolation: isolate; border: 0; cursor: pointer; padding: 11px 26px;
   font-family: var(--serif); font-weight: 700; font-size: 12.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold-hi);
   background: linear-gradient(160deg, var(--gold-hi), var(--gold) 35%, var(--gold-lo) 80%);
-  clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+  clip-path: polygon(var(--p) 0, calc(100% - var(--p)) 0, 100% 50%, calc(100% - var(--p)) 100%, var(--p) 100%, 0 50%);
   transition: filter .15s ease, transform .1s ease; }
 .btn::before { content: ""; position: absolute; inset: 2px; z-index: -1;
   background: linear-gradient(180deg, #1e2832, #0a1118);
-  clip-path: polygon(calc(var(--c) - 1px) 0, calc(100% - var(--c) + 1px) 0, 100% calc(var(--c) - 1px), 100% calc(100% - var(--c) + 1px), calc(100% - var(--c) + 1px) 100%, calc(var(--c) - 1px) 100%, 0 calc(100% - var(--c) + 1px), 0 calc(var(--c) - 1px));
+  clip-path: polygon(calc(var(--p) - 1px) 0, calc(100% - var(--p) + 1px) 0, 100% 50%, calc(100% - var(--p) + 1px) 100%, calc(var(--p) - 1px) 100%, 0 50%);
   transition: background .15s ease; }
 .btn:hover { filter: brightness(1.18); }
 .btn:active { transform: translateY(1px); }
-.btn.primary::before { background: linear-gradient(180deg, #11555c, #082a30); }
-.btn.primary:hover::before { background: linear-gradient(180deg, #187880, #0a3a42); }
 .btn.danger::before { background: linear-gradient(180deg, #2b1620, #150a10); }
-.btn:disabled { cursor: default; filter: grayscale(.9) brightness(.65); transform: none; }
+
+.btn.primary { color: #e6fcff; text-shadow: 0 0 10px rgba(143, 244, 255, .85), 0 1px 0 rgba(0, 0, 0, .6);
+  background: linear-gradient(90deg, #0a7d8c, #8ff4ff, #0397ab, #8ff4ff, #0a7d8c); background-size: 300% 100%; animation: charge 5s linear infinite; }
+.btn.primary::before { background: radial-gradient(ellipse at 50% 120%, rgba(10, 200, 185, .55), transparent 70%), linear-gradient(180deg, #0f5560, #052229); }
+.btn.primary::after { content: ""; position: absolute; top: 0; bottom: 0; width: 46px; left: -60px; transform: skewX(-22deg); z-index: -1;
+  background: linear-gradient(90deg, transparent, rgba(190, 252, 255, .35), transparent); animation: sweep 3.6s ease-in-out 1s infinite; }
+.btn.primary:hover::before { background: radial-gradient(ellipse at 50% 120%, rgba(60, 230, 215, .7), transparent 70%), linear-gradient(180deg, #187880, #0a3a42); }
+@keyframes charge { to { background-position: 300% 0; } }
+@keyframes sweep { 0%, 55% { left: -60px; } 100% { left: calc(100% + 20px); } }
+.btn:disabled { cursor: default; filter: grayscale(.9) brightness(.65); transform: none; animation: none; }
+.btn:disabled::after { display: none; }
 .btn:focus-visible { outline: 1px dashed var(--gold-hi); outline-offset: 2px; }
 
 /* bouton de fermeture rond-losange */
@@ -75,3 +88,15 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 .spark { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: var(--hex-hi); box-shadow: 0 0 6px 1px rgba(10, 200, 185, .8);
   opacity: 0; animation: spark 3.4s ease-in-out infinite; pointer-events: none; }
 @keyframes spark { 0% { opacity: 0; transform: translateY(6px) scale(.6); } 25% { opacity: .9; } 100% { opacity: 0; transform: translateY(-26px) scale(1.1); } }
+
+/* ----- fumée hextech et décor du cadre ----- */
+.hx > .smoke { position: absolute; inset: 3px; z-index: -1; overflow: hidden; pointer-events: none; opacity: .42; mix-blend-mode: screen;
+  --c: var(--cut, 14px);
+  clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, .4) 35%, transparent 75%); mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, .4) 35%, transparent 75%); }
+.hx > .smoke i { position: absolute; left: 0; right: 0; bottom: -8%; height: 75%; background: url("smoke.png") repeat-x 0 100% / 640px 100%;
+  animation: drift 70s linear infinite; }
+@keyframes drift { to { background-position-x: -640px; } }
+/* losange façon « progression » */
+.dm { display: inline-grid; place-items: center; width: 17px; height: 17px; flex: none; border: 1.4px solid currentColor; transform: rotate(45deg); }
+.dm svg { width: 11px; height: 11px; transform: rotate(-45deg); stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }

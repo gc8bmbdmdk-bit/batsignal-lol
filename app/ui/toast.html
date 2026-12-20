@@ -19,7 +19,7 @@
   .kind-sent .core, .kind-info .core { background: radial-gradient(circle at 50% 40%, #fff2c8 0%, #c8aa6e 30%, #5a4119 70%, #1b1206 100%);
     box-shadow: 0 0 18px rgba(200, 170, 110, .55), inset 0 0 12px rgba(0, 0, 0, .55); }
   .kind-sent .core svg, .kind-info .core svg { color: #1b1206; filter: none; }
-  .txt { min-width: 0; }
+  .txt { min-width: 0; padding-right: 14px; margin-bottom: 6px; }
   .kicker { margin-bottom: 5px; }
   .text { font-family: var(--serif); font-weight: 700; font-size: 17px; line-height: 1.25; letter-spacing: .02em; color: var(--gold-hi);
     text-shadow: 0 0 14px rgba(10, 200, 185, .35), 0 1px 0 rgba(0, 0, 0, .7); }
@@ -31,6 +31,14 @@
   .spark:nth-of-type(1) { left: 26px; bottom: 16px; animation-delay: .5s; }
   .spark:nth-of-type(2) { left: 52px; bottom: 22px; animation-delay: 1.4s; }
   .spark:nth-of-type(3) { left: 38px; bottom: 12px; animation-delay: 2.3s; }
+  .x { position: absolute; top: 9px; right: 14px; width: 20px; height: 20px; }
+  .x svg { width: 10px; height: 10px; }
+  /* minuteur façon « Finding Match » : la ligne d'énergie se vide pendant l'affichage */
+  .timer { position: absolute; left: 22px; right: 22px; bottom: 8px; height: 3px; background: rgba(200, 170, 110, .18); }
+  .timer i { display: block; height: 100%; transform-origin: 0 50%; animation: drain 4.6s linear .5s forwards;
+    background: linear-gradient(90deg, #0a6f7d, #0ac8b9 70%, #bffaff); box-shadow: 0 0 8px rgba(10, 200, 185, .8); }
+  .kind-sent .timer i, .kind-info .timer i { background: linear-gradient(90deg, #785a28, #c8aa6e 70%, #f0e6d2); box-shadow: 0 0 8px rgba(200, 170, 110, .7); }
+  @keyframes drain { to { transform: scaleX(0); } }
   @keyframes in { to { transform: none; } }
   @keyframes out { to { transform: translateX(115%); opacity: 0; } }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -52,6 +60,8 @@
   </div>
   <div class="txt"><div class="kicker" id="h"></div><div class="text" id="x"></div></div>
   <i class="spark"></i><i class="spark"></i><i class="spark"></i>
+  <button class="x" id="cl" title="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <div class="timer"><i></i></div>
 </div>
 <script src="hextech.js"></script>
 <script>
