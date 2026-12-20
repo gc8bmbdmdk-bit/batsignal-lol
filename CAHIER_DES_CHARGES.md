@@ -18,7 +18,7 @@ Une petite app Windows et Mac pour « appeler » ses potes à une partie de Leag
 - **Consommation d'énergie quasi nulle.** L'app dort dans la barre des menus (Mac) ou la zone de notification (Windows). Rien ne tourne en dehors de la réception d'un signal : pas d'animation en fond, pas de calcul.
 - **Animations précalculées.** Elles sont faites dans Blender et exportées en vidéos à fond transparent (piste : WebM VP9 avec alpha, à valider aussi côté Mac où HEVC avec alpha peut être nécessaire). Elles ne sont lues qu'au moment d'un signal.
 - **Lancement automatique au démarrage** du PC, fonctionnement en arrière-plan, **très discrète (presque cachée)**.
-- **App légère.** Piste technique : **Tauri**, une seule base de code pour Mac et Windows, app très légère (bien plus qu'Electron). À confirmer.
+- **App légère.** **Tauri 2**, une seule base de code pour Mac et Windows (app Mac de 3,7 Mo).
 
 ## 4. Fonctionnalités
 
@@ -45,7 +45,7 @@ Une petite app Windows et Mac pour « appeler » ses potes à une partie de Leag
 - Bouton **« Signal accepté »** et possibilité de **refuser**.
 - L'animation se termine différemment selon la réponse (voir 5.3).
 - Quand un pote accepte, les autres reçoivent **une petite notification propre en haut à droite**, au design d'une fenêtre de LoL, avec « X a rejoint l'escouade » ou d'autres messages cools qui varient.
-- **Un refus n'est visible que par l'expéditeur**, dans l'icône (hypothèse, à confirmer par Adam).
+- **Un refus n'est visible que par l'expéditeur**, dans l'icône (confirmé).
 
 ### 4.5 Réseau, par phases
 - **Phase 1 : tests en réseau local uniquement.**
@@ -84,13 +84,13 @@ Une petite app Windows et Mac pour « appeler » ses potes à une partie de Leag
 | Sujet | État |
 |---|---|
 | Son de réception | À choisir ensemble |
-| Notification « X a rejoint l'escouade » | Principe validé, design et liste de messages à faire |
-| Visibilité des refus | Hypothèse : expéditeur seul, à confirmer |
+| Notification « X a rejoint l'escouade » | Faite en V1 (style fenêtre LoL, 8 messages), à affiner |
+| Visibilité des refus | Confirmé : expéditeur seul |
 | Réseau / serveur | Phase 1 : réseau local uniquement. Ensuite : serveur gratuit en ligne, Supabase ou Firebase à choisir |
-| Techno de l'app | Piste Tauri (une base Mac + Windows), à confirmer |
+| Techno de l'app | Tauri 2, retenu (V1 dans `app/`) |
 | Images de la Faille de l'invocateur pour le fond du portail | À fournir / trouver |
 | Format vidéo transparent compatible Windows et Mac | À valider |
 
 ## 8. Avancement
 
-Voir `JOURNAL.md` pour l'historique détaillé. En bref : concept validé, Blender MCP installé, premier essai d'animation jugé trop rudimentaire, deuxième essai en cours.
+Voir `JOURNAL.md` pour l'historique détaillé. En bref : concept validé, Blender MCP installé, premier essai d'animation jugé trop rudimentaire, deuxième essai en cours. App V1 (réseau local) faite dans `app/`.

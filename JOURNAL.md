@@ -42,6 +42,23 @@
 - L'animation « X arrive » est remplacée par une petite notification en haut à droite, au design d'une fenêtre de LoL : « X a rejoint l'escouade » ou d'autres messages cools variés.
 - Refus : visible seulement par l'expéditeur dans l'icône (hypothèse, à confirmer par Adam).
 
+### App V1 (réseau local)
+- Code dans `app/` (voir `app/README.md`). Techno retenue : **Tauri 2** (Rust + petites pages HTML), une seule base pour Windows et Mac. App Mac : 3,7 Mo.
+- Rust installé sur le Mac d'Adam (rustup).
+- **Réseau local** : un seul port UDP (47474). Découverte automatique : au démarrage l'app dit « salut » en diffusion, les autres répondent ; la liste des potes est gardée dans `config.json`. Le signal et « X a rejoint » partent à tout le réseau ; « reçu / accepté / refusé » partent à l'expéditeur seul.
+- **Envoi** : double-clic sur l'exe / raccourci du bureau (Windows), ouvrir l'app (Mac), ou « Lancer le signal » dans le menu de l'icône. Notif « Signal envoyé ». Anti-spam 5 min (notif « Patience » si on réessaie, icône en anneau vide).
+- **Réception** : superposition plein écran, assombrissement, **portail provisoire** animé en canvas (point lumineux → ovale doré, fumée bleue, tourbillon), boutons « Signal accepté » / « Refuser » (Entrée / Échap), fins différentes (éclat + fermeture / fermeture + « À la prochaine »). Emplacement prêt pour la vidéo Blender.
+- **Déjà en plein écran** : petit son seulement (provisoire), réponse possible depuis l'icône.
+- **Acceptation** : notif en haut à droite style fenêtre LoL, 8 messages qui varient.
+- **Icône** : pendant 5 min, statut de chaque pote (✅ accepté, ❌ refusé, 👀 a vu, 💤 pas de réponse). Refus visible seulement par l'expéditeur (confirmé par Adam).
+- **Discrétion** : pas d'icône dans le Dock, aucune fenêtre au repos, lancement au démarrage (activé au premier lancement, réglable dans le menu), 0 % de processeur au repos mesuré.
+- Premier lancement : petite fenêtre de bienvenue pour choisir son pseudo.
+- Tests sur le Mac avec un outil de « faux potes » (`app/tools/faux-pote.mjs`) : accepté, refusé, silencieux et réception du portail fonctionnent.
+- **Windows** : le .exe est fabriqué par GitHub Actions dans le dépôt privé `gc8bmbdmdk-bit/batsignal-lol` (onglet Actions → Artifacts). Un .dmg Mac y est aussi fabriqué.
+
 ## Prochaines étapes
 - Terminer l'essai 2 de l'animation.
-- Discuter de l'app elle-même : valider Tauri, son, design de la notification et liste des messages, visibilité des refus, découverte des potes sur le réseau local.
+- Tester l'app V1 en vrai avec 2 PC sur le même réseau (Windows : autoriser l'app dans le pare-feu au premier lancement, réseau « privé »).
+- Choisir le vrai son de réception.
+- Remplacer le portail provisoire par la vidéo Blender (format transparent Windows + Mac à valider).
+- Phase 2 : serveur gratuit en ligne (Supabase ou Firebase) pour jouer hors réseau local.
