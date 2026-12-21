@@ -59,9 +59,18 @@ node tools/faux-pote.mjs --name Lux --join      # notif « Lux a rejoint »
 
 `BATSIGNAL_COOLDOWN_SECS=30` raccourcit les 5 minutes pendant les tests.
 
-## Le .exe Windows
+## Les installateurs (Windows et Mac)
 
-Construit automatiquement par GitHub Actions (`.github/workflows/build.yml`) à chaque envoi sur GitHub : onglet **Actions** du dépôt → dernier passage → **Artifacts** → `BatSignalLoL-Windows` (un zip avec l'installateur et une version portable). Un `.dmg` Mac est fabriqué au même endroit.
+Construits automatiquement par GitHub Actions (`.github/workflows/build.yml`) à chaque envoi sur GitHub : onglet **Actions** du dépôt → dernier passage → **Artifacts** :
+- `BatSignalLoL-Windows` : l'installateur `Bat Signal LoL_x.y.z_x64-setup.exe` et une version portable ;
+- `BatSignalLoL-Mac-AppleSilicon` et `BatSignalLoL-Mac-Intel` : un `.dmg` par type de Mac (une app « universelle » contiendrait deux fois les vidéos).
+
+**Vidéos du portail** : elles ne sont pas sur les branches de code mais sur la branche `videos-portail` (WebM pour Windows, `.mov` HEVC alpha pour Mac). La CI n'en prend que le format utile et vérifie qu'elles sont bien dans l'app ; le build échoue sinon. Pour changer une vidéo : refaire `tools/preparer_videos.sh` sur un Mac, puis copier les fichiers sur cette branche avec le même nom.
+
+**Installer chez un pote**
+- Windows : l'app n'est pas signée, SmartScreen affiche « Windows a protégé votre ordinateur » → **Informations complémentaires** → **Exécuter quand même**. Laisser cochée « Créer un raccourci sur le bureau » à la fin. Au premier lancement, autoriser Bat Signal dans le pare-feu (réseaux **privés**), et le Wi-Fi doit être en profil « Privé ».
+- Mac : glisser l'app dans Applications, puis la première fois clic droit → **Ouvrir** (ou Réglages → Confidentialité et sécurité → **Ouvrir quand même**), car l'app est signée « ad hoc », sans compte développeur Apple. Accepter l'accès au réseau local.
+- Le lancement au démarrage s'active tout seul au premier lancement (réglable dans le panneau de l'icône).
 
 ## À remplacer plus tard
 
