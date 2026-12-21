@@ -84,7 +84,9 @@ HX.frame(t, { cut: 14, accent: d.kind === "joined" ? "#0ac8b9" : "#c8aa6e" });
 t.classList.add("intro");
 const close = () => window.__TAURI__ && window.__TAURI__.core.invoke("close_window");
 setTimeout(close, 5100);
-document.body.onclick = close;
+// Un clic sur la notification ouvre le panneau (escouade, réponses, réglages).
+document.body.style.cursor = "pointer";
+document.body.onclick = () => window.__TAURI__ && window.__TAURI__.core.invoke("toast_clicked");
 </script>
 </body>
 </html>

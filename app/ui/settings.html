@@ -76,7 +76,9 @@ if (welcome) {
 }
 document.getElementById("how").innerHTML = mac
   ? "<b>Pour lancer le signal :</b> ouvre l'app Bat Signal LoL (Spotlight, Launchpad), ou clique sur l'icône du portail dans la barre des menus."
-  : "<b>Pour lancer le signal :</b> double-clique sur le raccourci Bat Signal LoL du bureau, ou clique sur l'icône du portail près de l'horloge.";
+  : "<b>Pour lancer le signal :</b> double-clique sur le raccourci Bat Signal LoL du bureau, ou clique sur l'icône du portail près de l'horloge." +
+    "<br><b>Pour ouvrir le panneau</b> (escouade, réponses, réglages) : clique sur l'icône du portail (si tu ne la vois pas, elle est cachée dans la flèche <b>^</b> à côté de l'horloge), " +
+    "tape « Bat Signal LoL - Panneau » dans le menu Démarrer, ou relance le raccourci pendant qu'un signal est en cours.";
 
 async function load() {
   const s = await invoke("get_settings");

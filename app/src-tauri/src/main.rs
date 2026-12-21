@@ -28,6 +28,9 @@ macro_rules! dlog {
 }
 
 const AUTOSTART_ARG: &str = "--autostart";
+/// Lancement avec cet argument (raccourci « Bat Signal LoL - Panneau » du menu
+/// Démarrer) : ouvre le panneau de l'icône sans lancer de signal.
+const PANEL_ARG: &str = "--panneau";
 
 /// Durée de l'anti-spam et du suivi des réponses : 5 minutes.
 /// (Réglable pour les tests avec la variable BATSIGNAL_COOLDOWN_SECS.)
@@ -208,7 +211,7 @@ fn send_signal(app: &AppHandle) {
                 Ok(r) if r["ok"] == true => {
                     let reste = Duration::from_secs(r["reste_s"].as_u64().unwrap_or(300));
                     commencer_suivi(&app, texte(&r["sig"]), reste);
-                    show_toast(&app, "Bat Signal", "Signal envoyé !", "sent");
+                    show_toast(&app, "Bat Signal", "Signal envoyé ! Clique ici pour suivre les réponses.", "sent");
                 }
                 Ok(r) => {
                     // Déjà lancé il y a moins de 5 min (depuis un autre ordinateur, ou avant un redémarrage).
@@ -233,7 +236,7 @@ fn send_signal(app: &AppHandle) {
     commencer_suivi(app, sig.clone(), cooldown());
     let msg = Msg::Signal { id, name, sig };
     net::broadcast(&s.sock, &msg);
-    show_toast(app, "Bat Signal", "Signal envoyé !", "sent");
+    show_toast(app, "Bat Signal", "Signal envoyé ! Clique ici pour suivre les réponses.", "sent");
 
     // Renvois (l'UDP peut perdre un paquet).
     let app = app.clone();
@@ -705,7 +708,8 @@ fn open_settings(app: &AppHandle, welcome: bool) {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .inner_size(470.0, if relais::serveur().is_some() { 600.0 } else { 500.0 })
+        // Windows : texte d'aide plus long (où trouver l'icône et le panneau).
+        .inner_size(470.0, if relais::serveur().is_some() { 600.0 } else { 500.0 } + if cfg!(target_os = "macos") { 0.0 } else { 56.0 })
         .resizable(false)
         .center()
         .focused(true)
@@ -776,6 +780,7 @@ const PANEL_W: f64 = 360.0;
 /// aussitôt quand le clic qui l'a fermé tombe sur l'icône).
 static PANEL_CLOSED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Ancrage du panneau : (x, bord de l'icône en y, ouvert vers le haut ?).
+static PANEL_SHOWN_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static PANEL_ANCHOR: Mutex<(f64, f64, bool)> = Mutex::new((0.0, 0.0, false));
 
 fn panel_view(app: &AppHandle) -> PanelView {
@@ -847,7 +852,10 @@ fn toggle_panel(app: &AppHandle, rect: &Rect, click: tauri::PhysicalPosition<f64
         })
         .cloned()
         .or_else(|| app.primary_monitor().ok().flatten());
-    let Some(mon) = mon else { return };
+    let Some(mon) = mon else {
+        open_panel_free(app);
+        return;
+    };
     let sf = mon.scale_factor();
     let (mp, mz) = (mon.position(), mon.size());
     let (mx, my, mw, mh) = (mp.x as f64 / sf, mp.y as f64 / sf, mz.width as f64 / sf, mz.height as f64 / sf);
@@ -859,11 +867,59 @@ fn toggle_panel(app: &AppHandle, rect: &Rect, click: tauri::PhysicalPosition<f64
     } else {
         (click.x / sf, click.y / sf, click.y / sf)
     };
+    // Coordonnées hors de l'écran (vu sur certains Windows quand l'icône est
+    // dans la flèche ^) : on se rabat sur le coin de l'écran.
+    if !(cx >= mx && cx <= mx + mw && top >= my - 1.0 && bottom <= my + mh + 1.0) {
+        open_panel_free(app);
+        return;
+    }
     let above = opens_upward(top, my, mh);
     let x = (cx - PANEL_W / 2.0).clamp(mx + 4.0, (mx + mw - PANEL_W - 4.0).max(mx + 4.0));
     let edge = if above { top - 4.0 } else { bottom + 4.0 };
-    *PANEL_ANCHOR.lock().unwrap() = (x, edge, above);
+    build_panel(app, x, edge, above);
+}
 
+/// Ouvre le panneau sans passer par l'icône (raccourci « Panneau », 2e lancement
+/// pendant l'attente, clic sur une notification) : dans le coin de l'écran
+/// principal près de l'horloge, au-dessus de la barre des tâches sous Windows,
+/// sous la barre des menus sur Mac. S'il est déjà ouvert, on le ramène devant.
+fn open_panel_free(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("panel") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let (x, edge, above) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let sf = m.scale_factor();
+            // Zone de travail = écran moins la barre des tâches / barre des menus.
+            let wa = m.work_area();
+            let (wx, wy) = (wa.position.x as f64 / sf, wa.position.y as f64 / sf);
+            let (ww, wh) = (wa.size.width as f64 / sf, wa.size.height as f64 / sf);
+            let x = (wx + ww - PANEL_W - 12.0).max(wx);
+            if cfg!(target_os = "macos") {
+                (x, wy + 6.0, false)
+            } else {
+                (x, wy + wh - 12.0, true)
+            }
+        })
+        .unwrap_or((40.0, 40.0, false));
+    build_panel(app, x, edge, above);
+}
+
+/// Crée la fenêtre du panneau, accrochée à `edge` (son bas si `above`, son haut sinon).
+fn build_panel(app: &AppHandle, x: f64, edge: f64, above: bool) {
+    *PANEL_ANCHOR.lock().unwrap() = (x, edge, above);
+    // Hauteur provisoire, corrigée par la page (resize_panel).
+    let h0 = 460.0;
+    // Mac : fenêtre cachée jusqu'à ce que la page connaisse sa hauteur (pas de saut).
+    // Windows : visible tout de suite. Une WebView2 dans une fenêtre cachée peut ne
+    // jamais finir de charger la page, et le panneau ne s'affichait alors jamais.
+    let visible_now = !cfg!(target_os = "macos");
     let built = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Bat Signal")
         .decorations(false)
@@ -873,25 +929,74 @@ fn toggle_panel(app: &AppHandle, rect: &Rect, click: tauri::PhysicalPosition<f64
         .always_on_top(true)
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
-        // Affichée par la page une fois sa hauteur connue (voir resize_panel).
-        .visible(false)
+        .visible(visible_now)
         .focused(true)
-        .position(x, if above { edge - 320.0 } else { edge })
-        .inner_size(PANEL_W, 320.0)
+        .position(x, panel_y(edge, above, h0))
+        .inner_size(PANEL_W, h0)
         .build();
-    if let Ok(win) = built {
-        let app2 = app.clone();
-        let w2 = win.clone();
-        win.on_window_event(move |ev| {
-            // Un clic ailleurs ferme le panneau, comme un menu.
-            if let WindowEvent::Focused(false) = ev {
-                *PANEL_CLOSED_AT.lock().unwrap() = Some(Instant::now());
-                let w3 = w2.clone();
-                let _ = app2.run_on_main_thread(move || {
-                    let _ = w3.destroy();
+    let Ok(win) = built else {
+        dlog!("panneau : création impossible");
+        return;
+    };
+    *PANEL_SHOWN_AT.lock().unwrap() = Some(Instant::now());
+    if visible_now {
+        let _ = win.set_focus();
+    }
+    let app2 = app.clone();
+    let w2 = win.clone();
+    win.on_window_event(move |ev| {
+        // Un clic ailleurs ferme le panneau, comme un menu.
+        if let WindowEvent::Focused(false) = ev {
+            // Windows envoie parfois une perte de focus juste à l'ouverture
+            // (fermeture du menu de la flèche ^, focus qui passe à la WebView) :
+            // on l'ignore les premiers instants, puis on revérifie un peu plus tard.
+            if PANEL_SHOWN_AT.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(700)) {
+                return;
+            }
+            *PANEL_CLOSED_AT.lock().unwrap() = Some(Instant::now());
+            let (a3, w3) = (app2.clone(), w2.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                let _ = a3.run_on_main_thread(move || {
+                    if !w3.is_focused().unwrap_or(false) {
+                        let _ = w3.destroy();
+                    }
                 });
+            });
+        }
+    });
+    // Filet de sécurité : si la page n'a pas affiché le panneau, on l'affiche quand même.
+    let a4 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1200));
+        let a5 = a4.clone();
+        let _ = a4.run_on_main_thread(move || {
+            if let Some(w) = a5.get_webview_window("panel") {
+                if !w.is_visible().unwrap_or(true) {
+                    dlog!("panneau : affiché par le filet de sécurité");
+                    *PANEL_SHOWN_AT.lock().unwrap() = Some(Instant::now());
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
             }
         });
+    });
+}
+
+/// Ordonnée du haut du panneau, sans jamais dépasser du haut de l'écran.
+fn panel_y(edge: f64, above: bool, h: f64) -> f64 {
+    if above { (edge - h).max(0.0) } else { edge }
+}
+
+/// Lancer l'app alors qu'elle tourne déjà (double-clic sur le raccourci, Mac :
+/// rouvrir l'app) : lance le signal, ou, si un signal est déjà en cours,
+/// ouvre le panneau pour suivre les réponses (au lieu du simple « Patience »).
+fn launch_again(app: &AppHandle) {
+    let waiting = shared(app).inner.lock().unwrap().remaining().is_some();
+    if waiting {
+        open_panel_free(app);
+    } else {
+        send_signal(app);
     }
 }
 
@@ -944,6 +1049,13 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 // ---------------------------------------------------------------- commandes (pages)
 
+/// Clic sur une notification : elle se ferme et le panneau s'ouvre.
+#[tauri::command]
+fn toast_clicked(app: AppHandle, window: WebviewWindow) {
+    let _ = window.destroy();
+    open_panel_free(&app);
+}
+
 #[tauri::command]
 fn answer_signal(app: AppHandle, accept: bool) {
     answer(&app, accept);
@@ -978,8 +1090,9 @@ fn resize_panel(app: AppHandle, height: f64) {
         .unwrap_or(900.0);
     let h = height.clamp(120.0, max_h);
     let _ = w.set_size(LogicalSize::new(PANEL_W, h));
-    let _ = w.set_position(LogicalPosition::new(x, if above { edge - h } else { edge }));
+    let _ = w.set_position(LogicalPosition::new(x, panel_y(edge, above, h)));
     if !w.is_visible().unwrap_or(false) {
+        *PANEL_SHOWN_AT.lock().unwrap() = Some(Instant::now());
         let _ = w.show();
         let _ = w.set_focus();
     }
@@ -1118,13 +1231,16 @@ fn default_name() -> String {
 
 fn main() {
     let launched_quietly = std::env::args().any(|a| a == AUTOSTART_ARG);
+    let launched_for_panel = std::env::args().any(|a| a == PANEL_ARG);
 
     tauri::Builder::default()
         // Doit être le premier plugin : un 2e lancement (double-clic sur
         // l'exe, raccourci du bureau) réveille l'app déjà ouverte.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if !argv.iter().any(|a| a == AUTOSTART_ARG) {
-                send_signal(app);
+            if argv.iter().any(|a| a == PANEL_ARG) {
+                open_panel_free(app);
+            } else if !argv.iter().any(|a| a == AUTOSTART_ARG) {
+                launch_again(app);
             }
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -1134,6 +1250,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             answer_signal,
             close_window,
+            toast_clicked,
             get_panel,
             panel_action,
             resize_panel,
@@ -1245,6 +1362,13 @@ fn main() {
                 }
                 refresh_tray(&handle);
                 open_settings(&handle, true);
+            } else if launched_for_panel {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(400));
+                    let hh = h.clone();
+                    let _ = h.run_on_main_thread(move || open_panel_free(&hh));
+                });
             } else if !launched_quietly {
                 // Lancer l'app = lancer le signal.
                 let h = handle.clone();
@@ -1262,7 +1386,7 @@ fn main() {
             RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
             // Mac : rouvrir l'app (Finder, Spotlight, Launchpad) = lancer le signal.
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => send_signal(app),
+            RunEvent::Reopen { .. } => launch_again(app),
             _ => {
                 let _ = app;
             }
