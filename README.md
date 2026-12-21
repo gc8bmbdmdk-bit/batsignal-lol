@@ -22,6 +22,6 @@ L'auteur n'autorise pas l'utilisation de ce dépôt (code, images, vidéos, text
 
 ## Mention légale Riot Games
 
-Bat Signal LoL isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+Bat Signal LoL was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
 
 Les personnages de League of Legends visibles dans les vidéos (Blitzcrank) appartiennent à Riot Games et ne sont pas couverts par la licence ci-dessus. Il s'agit d'un projet de fan, gratuit.
