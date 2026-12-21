@@ -25,7 +25,7 @@ Couleurs : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tou
 - `panel.html` : panneau de l'icône. Il remplace l'ancien menu natif (qu'on ne peut pas styler) ; il se ferme quand on clique ailleurs.
 - `settings.html` : fenêtre de bienvenue / pseudo, sans bordure système.
 
-`ui/overlay.html` (le portail plein écran) n'est pas touché ici : il est repris avec les animations vidéo.
+`ui/overlay.html` (le portail plein écran) joue les vidéos Blender du portail (voir « Réception » plus haut).
 
 ## Comment ça marche (réseau local)
 
@@ -65,6 +65,5 @@ Construit automatiquement par GitHub Actions (`.github/workflows/build.yml`) à 
 
 ## À remplacer plus tard
 
-- Le portail provisoire (`ui/overlay.html`, canvas) par la vidéo Blender à fond transparent : la balise `<video id="video">` est déjà en place.
 - Le son de réception (provisoire : « Glass » sur Mac, son de notification système sur Windows, petit carillon synthétisé dans le portail).
 - Les icônes (générées par `tools/make_icons.py`, puis `npm run icons`).
