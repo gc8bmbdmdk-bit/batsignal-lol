@@ -3,67 +3,256 @@
 <head>
 <meta charset="utf-8">
 <title>Bat Signal</title>
+<link rel="stylesheet" href="hextech.css">
 <style>
-  :root {
-    --gold: #c8aa6e; --gold-light: #f0e6d2; --gold-dark: #785a28;
-    --blue: #0ac8b9; --navy: #010a13;
-  }
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
-    font-family: "Beaufort for LOL", "Cinzel", Georgia, "Times New Roman", serif; user-select: none; cursor: default; }
-  #dim { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(1,10,19,.35), rgba(1,10,19,.72));
+  /* Portail plein écran : les séquences Blender (fond transparent) sur un léger assombrissement. */
+  #dim { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 55%, rgba(1, 10, 19, .30), rgba(1, 10, 19, .70));
     opacity: 0; transition: opacity .6s ease; }
   body.on #dim { opacity: 1; }
-  body.closing #dim { opacity: 0; transition: opacity .9s ease .5s; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  body.closing #dim { opacity: 0; transition: opacity .8s ease .2s; }
 
-  /* Emplacement de la future vidéo Blender (fond transparent). */
-  #video { position: fixed; left: 50%; top: 44%; transform: translate(-50%, -50%); max-height: 70vh; display: none; }
+  /* La scène garde le format 16:9 des vidéos. Le portail et Blitzcrank occupent le bas de l'image :
+     on la remonte pour laisser la place aux boutons en dessous. */
+  #stage { position: fixed; left: 50%; bottom: 150px; width: min(100vw, calc((100vh - 110px) * 16 / 9));
+    aspect-ratio: 16 / 9; transform: translateX(-50%); pointer-events: none; }
+  #stage video { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  #stage video.shown { opacity: 1; }
 
-  #ui { position: fixed; left: 0; right: 0; bottom: 9vh; text-align: center; color: var(--gold-light);
-    opacity: 0; transform: translateY(14px); transition: opacity .6s ease 1.6s, transform .6s ease 1.6s; }
-  body.on #ui { opacity: 1; transform: none; }
-  body.closing #ui { opacity: 0; transition: opacity .3s ease; }
-  .kicker { letter-spacing: .35em; font-size: 13px; color: var(--gold); text-transform: uppercase; }
-  h1 { margin: 10px 0 4px; font-size: 40px; font-weight: 700; letter-spacing: .04em;
-    text-shadow: 0 0 24px rgba(10,200,185,.35), 0 2px 0 rgba(0,0,0,.6); }
-  .sub { font-size: 18px; color: #a09b8c; margin-bottom: 28px; }
-  .buttons { display: flex; gap: 18px; justify-content: center; }
-  button { font: inherit; font-size: 16px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer;
-    padding: 14px 34px; color: var(--gold-light); background: linear-gradient(#1e2328, #0a1015);
-    border: 2px solid var(--gold-dark); box-shadow: inset 0 0 0 1px rgba(200,170,110,.15); transition: all .15s ease; }
-  button:hover { border-color: var(--gold); color: #fff; box-shadow: 0 0 18px rgba(200,170,110,.35), inset 0 0 0 1px rgba(200,170,110,.3); }
-  button.primary { border-image: linear-gradient(var(--gold-light), var(--gold-dark)) 1; background: linear-gradient(#0f3a3f, #08191d);
-    box-shadow: 0 0 22px rgba(10,200,185,.35); }
-  button.primary:hover { box-shadow: 0 0 32px rgba(10,200,185,.6); }
-  .hint { margin-top: 14px; font-size: 12px; color: #5b5a56; letter-spacing: .08em; }
-  #bye { position: fixed; left: 0; right: 0; top: 44%; text-align: center; font-size: 30px; color: var(--gold-light);
-    opacity: 0; transition: opacity .4s ease; text-shadow: 0 2px 12px #000; }
-  #placeholder { position: fixed; right: 14px; bottom: 10px; font: 11px system-ui, sans-serif; color: rgba(255,255,255,.25); }
+  #head { position: fixed; left: 0; right: 0; top: 7vh; text-align: center; opacity: 0; transform: translateY(-8px);
+    transition: opacity .7s ease .3s, transform .7s ease .3s; }
+  body.on #head { opacity: 1; transform: none; }
+  body.ending #head { opacity: 0; transition: opacity .4s ease; }
+  #head .kicker { font-size: 13px; }
+  #head h1 { margin: 10px 0 0; font-size: clamp(26px, 3.2vw, 44px); line-height: 1.1;
+    filter: drop-shadow(0 0 18px rgba(10, 200, 185, .35)) drop-shadow(0 2px 0 rgba(0, 0, 0, .7)); }
+
+  /* Boutons sous Blitzcrank : ils arrivent quand il a fini de se hisser (début de la boucle d'attente). */
+  #ui { position: fixed; left: 0; right: 0; bottom: 46px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+    opacity: 0; transform: translateY(16px); pointer-events: none; transition: opacity .5s ease, transform .5s cubic-bezier(.2, .9, .3, 1.1); }
+  body.ask #ui { opacity: 1; transform: none; pointer-events: auto; }
+  body.ending #ui { opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .35s ease, transform .35s ease; }
+  .buttons { display: flex; gap: 22px; }
+  .buttons .btn { min-width: 210px; padding: 16px 34px; font-size: 15px; --p: 16px; }
+  .buttons .btn.chosen { filter: brightness(1.35); }
+  .hint { font-size: 11.5px; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
+  .hint kbd { font: inherit; color: var(--gold); }
+
+  #bye { position: fixed; left: 0; right: 0; bottom: 70px; text-align: center; font-size: 24px; opacity: 0; transition: opacity .5s ease; }
+  body.bye #bye { opacity: 1; }
+  body.closing #bye { opacity: 0; transition: opacity .6s ease; }
 </style>
 </head>
 <body>
 <div id="dim"></div>
-<canvas id="c"></canvas>
-<video id="video" muted playsinline></video>
-<div id="ui">
-  <div class="kicker">Bat Signal</div>
-  <h1 id="title">Un pote t'appelle sur la Faille</h1>
-  <div class="sub">Le portail est ouvert. Tu rejoins l'escouade ?</div>
-  <div class="buttons">
-    <button class="primary" id="yes">Signal accepté</button>
-    <button id="no">Refuser</button>
-  </div>
-  <div class="hint">Entrée pour accepter · Échap pour refuser</div>
+<div id="stage">
+  <video id="intro" muted playsinline preload="auto"></video>
+  <video id="boucle" muted playsinline preload="auto"></video>
+  <video id="accepte" muted playsinline preload="auto"></video>
+  <video id="refuse" muted playsinline preload="auto"></video>
+  <video id="timeout" muted playsinline preload="auto"></video>
 </div>
-<div id="bye"></div>
-<div id="placeholder">portail provisoire, la vraie animation arrive</div>
+<div id="head">
+  <div class="kicker">Bat Signal</div>
+  <h1 class="gold-text" id="title">Un pote t'appelle sur la Faille</h1>
+</div>
+<div id="ui">
+  <div class="buttons">
+    <button class="btn primary" id="yes">Accepter</button>
+    <button class="btn danger" id="no">Refuser</button>
+  </div>
+  <div class="hint"><kbd>Entrée</kbd> pour accepter · <kbd>Échap</kbd> pour refuser</div>
+</div>
+<div id="bye" class="gold-text"></div>
 
 <script>
-const data = window.__BAT || { from: "Un pote" };
-document.getElementById("title").textContent = `${data.from} lance le Bat Signal`;
+/* ------------------------------------------------------------------ séquences
+   1 intro (une fois) → 2 boucle d'attente de 32 s → 3 accepte | 4 refuse | 5 timeout.
+   Repères (video/portail_e3_reperes.json) : à 30 i/s, la boucle a un point de repos toutes les
+   120 images (4 s). Quand une réponse arrive, la boucle continue jusqu'au prochain repos ;
+   la 1re image d'une fin est identique à l'image de repos, donc on affiche la fin à la place
+   de cette image : pas de saut. Le repos 0 (image 0) est aussi la fin de l'intro. */
+const FPS = 30, PERIODE = 120, IMAGES_BOUCLE = 960;
+const INTRO_PRET = 200;   // image de l'intro (sur 269) à partir de laquelle on prépare la boucle
+const params = new URLSearchParams(location.search);
+const data = Object.assign({ from: "Un pote" }, window.__BAT || {});
 const invoke = (cmd, args) => window.__TAURI__ ? window.__TAURI__.core.invoke(cmd, args) : Promise.resolve();
+const log = (...a) => console.log("[portail]", ...a);
 
-/* ---------- petit son d'arrivée, synthétisé (provisoire) ---------- */
+document.getElementById("title").textContent = `${data.from} lance le Bat Signal`;
+
+// Mac (WKWebView) : le WebM VP9 transparent n'y garde pas sa transparence → HEVC avec alpha (.mov).
+// Windows (WebView2, Chromium) : WebM VP9 avec alpha.
+const isMac = params.has("format") ? params.get("format") === "mov" : /Mac OS X|Macintosh/.test(navigator.userAgent);
+const EXT = isMac ? "mov" : "webm";
+const FICHIERS = {
+  intro: "portail_e3_1_intro", boucle: "portail_e3_2_attente_boucle",
+  accepte: "portail_e3_3_accepte", refuse: "portail_e3_4_refuse", timeout: "portail_e3_5_timeout",
+};
+// Les vidéos se chargent une par une, juste avant d'en avoir besoin : tout charger d'un coup
+// (≈ 130 Mo en HEVC) faisait geler l'intro sur Mac, le décodeur étant occupé par les autres.
+const V = {};
+for (const k of Object.keys(FICHIERS)) V[k] = document.getElementById(k);
+V.boucle.loop = true;
+// Chaque fichier est lu en entier en mémoire (blob) avant d'être confié au lecteur : lu en
+// streaming depuis l'app, le HEVC pouvait manquer de données et figer l'intro quelques secondes.
+const blobs = {};
+function fichier(k) {
+  return blobs[k] ||= fetch(`video/${FICHIERS[k]}_transparent.${EXT}`)
+    .then(r => r.blob()).then(b => URL.createObjectURL(b))
+    .catch(e => { log("blob impossible", k, e); return `video/${FICHIERS[k]}_transparent.${EXT}`; });
+}
+async function prep(k) {
+  const v = V[k];
+  if (!v.getAttribute("src")) { v.src = await fichier(k); v.load(); }
+  return v;
+}
+
+/* ------------------------------------------------------------------ outils vidéo */
+const hasRVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+const frameOf = v => Math.round(v.currentTime * FPS);
+
+// Appelle cb(numéro d'image) à chaque image affichée de la vidéo.
+function eachFrame(v, cb) {
+  let stop = false;
+  if (hasRVFC) {
+    const step = (_, meta) => { if (stop) return; cb(Math.round(meta.mediaTime * FPS)); if (!stop) v.requestVideoFrameCallback(step); };
+    v.requestVideoFrameCallback(step);
+  } else {
+    const step = () => { if (stop) return; cb(frameOf(v)); if (!stop) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  return () => { stop = true; };
+}
+
+// Prête une vidéo : décodée et posée sur sa 1re image, pour démarrer sans image noire.
+const prets = new Map();
+function warm(v) {
+  if (prets.has(v)) return prets.get(v);
+  const p = prep(v.id).then(() => new Promise(res => {
+    const go = () => v.play().then(() => { v.pause(); v.currentTime = 0; }).catch(() => {}).finally(res);
+    if (v.readyState >= 2) go(); else v.addEventListener("loadeddata", go, { once: true });
+  }));
+  prets.set(v, p);
+  return p;
+}
+// Attend que la vidéo en cours de lecture ait affiché quelques images (le décodeur est lancé).
+const apresImages = (v, n) => new Promise(res => { let k = 0; const stop = eachFrame(v, () => { if (++k >= n) { stop(); res(); } }); });
+
+// Lance `next` et ne cache `cur` qu'une fois la 1re image de `next` réellement affichée.
+function swap(cur, next) {
+  return new Promise(res => {
+    const show = () => {
+      next.classList.add("shown");
+      requestAnimationFrame(() => { if (cur) { cur.classList.remove("shown"); cur.pause(); } res(); });
+    };
+    if (hasRVFC) next.requestVideoFrameCallback(show);
+    else next.addEventListener("playing", () => requestAnimationFrame(show), { once: true });
+    next.currentTime = 0;
+    next.play().catch(e => { log("lecture impossible", e); show(); });
+  });
+}
+
+/* ------------------------------------------------------------------ enchaînement */
+let phase = "intro";       // intro → boucle → fin → fermeture
+let fin = null;            // "accepte" | "refuse" | "timeout" une fois choisi
+const debut = performance.now();
+
+async function start() {
+  document.body.classList.add("on");
+  chime();
+  // Lecture disque des autres fichiers en tâche de fond (pas de décodage, donc sans gêner l'intro).
+  const lecture = Object.keys(FICHIERS).reduce((p, k) => p.then(() => fichier(k)), Promise.resolve());
+  await warm(V.intro);
+  await swap(null, V.intro);
+  log("intro");
+  V.intro.addEventListener("ended", finIntro, { once: true });
+  await lecture;
+  log("fichiers en mémoire");
+  // Décodage de la boucle seulement vers la fin de l'intro, pour ne pas lui voler le décodeur.
+  await new Promise(res => { const stop = eachFrame(V.intro, f => { if (f >= INTRO_PRET) { stop(); res(); } }); V.intro.addEventListener("ended", res, { once: true }); });
+  await warm(V.boucle);
+}
+
+async function finIntro() {
+  // Repos 0 : si une réponse est déjà là, on enchaîne directement sur la fin.
+  if (fin) return jouerFin(V.intro);
+  phase = "boucle";
+  await warm(V.boucle);
+  await swap(V.intro, V.boucle);
+  log("boucle d'attente");
+  document.body.classList.add("ask");
+  // Les fins, une à une : prêtes bien avant le 1er repos (4 s plus tard).
+  await apresImages(V.boucle, 10);
+  for (const k of ["accepte", "refuse", "timeout"]) await warm(V[k]);
+  log("fins prêtes");
+}
+
+// La réponse tombe : on attend le prochain repos de la boucle.
+function choisir(kind) {
+  if (fin) return;
+  fin = kind;
+  log("réponse :", kind, "phase", phase, "image", frameOf(V.boucle));
+  document.body.classList.add("ending");
+  if (phase !== "boucle") return;   // pendant l'intro : finIntro s'en charge
+  const f0 = frameOf(V.boucle);
+  let repos = Math.ceil((f0 + 1) / PERIODE) * PERIODE;   // prochain repos (960 = repos 0 du tour suivant)
+  let derniere = f0;
+  const stop = eachFrame(V.boucle, f => {
+    // Retour au début de la boucle : on est sur le repos 0.
+    const bouclee = f < derniere - PERIODE;
+    derniere = f;
+    if (f >= repos - 1 || bouclee) {
+      stop();
+      log("repos", (repos % IMAGES_BOUCLE) / PERIODE, "atteint à l'image", f);
+      jouerFin(V.boucle);
+    }
+  });
+}
+
+async function jouerFin(cur) {
+  phase = "fin";
+  const v = V[fin];
+  await warm(v);
+  await swap(cur, v);
+  const txt = { accepte: "En route pour la Faille !", refuse: "À la prochaine, invocateur", timeout: "Signal expiré" }[fin];
+  document.getElementById("bye").textContent = txt;
+  setTimeout(() => document.body.classList.add("bye"), 300);
+  v.addEventListener("ended", fermer, { once: true });
+}
+
+function fermer() {
+  phase = "fermeture";
+  document.body.classList.add("closing");
+  log("terminé en", ((performance.now() - debut) / 1000).toFixed(1), "s");
+  setTimeout(() => invoke("close_window"), 1000);
+}
+
+/* ------------------------------------------------------------------ réponses */
+function repondre(accept) {
+  if (fin) return;
+  document.getElementById(accept ? "yes" : "no").classList.add("chosen");
+  invoke("answer_signal", { accept });
+  choisir(accept ? "accepte" : "refuse");
+}
+document.getElementById("yes").addEventListener("click", () => repondre(true));
+document.getElementById("no").addEventListener("click", () => repondre(false));
+addEventListener("keydown", e => {
+  if (!document.body.classList.contains("ask")) return;
+  if (e.key === "Enter") repondre(true);
+  if (e.key === "Escape") repondre(false);
+});
+
+// Appelés par l'app : réponse donnée depuis l'icône, ou 5 minutes écoulées sans réponse.
+window.batAnswer = accept => choisir(accept ? "accepte" : "refuse");
+window.batTimeout = () => choisir("timeout");
+// Démo filmée (version de test) : clic automatique sur un bouton, ex. « accepte 14 ».
+const [demoKind, demoAt] = String(data.demo || params.get("demo") || "").split(/\s+/);
+if (demoKind === "accepte" || demoKind === "refuse")
+  setTimeout(() => document.getElementById(demoKind === "accepte" ? "yes" : "no").click(), (+demoAt || 14) * 1000);
+// Test dans un navigateur : overlay.html?timeout=20
+if (params.has("timeout")) setTimeout(window.batTimeout, +params.get("timeout") * 1000);
+
+/* ------------------------------------------------------------------ petit son d'arrivée (provisoire) */
 function chime() {
   try {
     const ac = new AudioContext();
@@ -79,126 +268,7 @@ function chime() {
   } catch (e) {}
 }
 
-/* ---------- portail provisoire (canvas) ----------
-   1. un point lumineux  2. il grandit en ovale  3. oscille
-   4. tourbillon de fumée bleue, lignes dorées art déco */
-const cv = document.getElementById("c"), ctx = cv.getContext("2d");
-let W, H, DPR;
-function resize() { DPR = devicePixelRatio || 1; W = cv.width = innerWidth * DPR; H = cv.height = innerHeight * DPR; }
-resize(); addEventListener("resize", resize);
-
-const t0 = performance.now();
-let state = "open", tEnd = 0, endKind = null;
-const smoke = Array.from({ length: 140 }, () => ({ a: Math.random() * Math.PI * 2, r: .55 + Math.random() * .5,
-  s: .2 + Math.random() * .6, z: Math.random(), size: 10 + Math.random() * 40 }));
-const ease = x => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
-
-function frame(now) {
-  const t = (now - t0) / 1000;
-  ctx.clearRect(0, 0, W, H);
-  const cx = W / 2, cy = H * .39;
-  const base = Math.min(W, H) * .19;
-
-  // taille du portail : point → ovale, puis fermeture
-  let grow = t < .5 ? ease(t / .5) * .04 : .04 + ease((t - .5) / 1.1) * .96;
-  if (state === "closing") {
-    const k = (now - tEnd) / 1000;
-    grow *= endKind === "yes" ? (k < .25 ? 1 + k * .6 : Math.max(0, 1.15 - ease((k - .25) / .55) * 1.15)) : Math.max(0, 1 - ease(k / .8));
-    if (k > 1.4) { invoke("close_window"); return; }
-  }
-  const sway = t > 1.6 && state === "open" ? Math.sin((t - 1.6) * 1.3) * .06 * Math.min(1, (t - 1.6)) : 0;
-  const rx = base * .72 * grow, ry = base * grow;
-
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(sway);
-
-  // halo
-  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, ry * 2.2 + 1);
-  halo.addColorStop(0, `rgba(10,200,185,${.35 * grow})`); halo.addColorStop(1, "rgba(10,200,185,0)");
-  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(0, 0, ry * 2.2 + 1, 0, 7); ctx.fill();
-
-  // intérieur : profondeur bleue (en attendant la vraie Faille)
-  ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, Math.max(rx, .1), Math.max(ry, .1), 0, 0, 7); ctx.clip();
-  const deep = ctx.createRadialGradient(0, ry * .1, 0, 0, 0, ry);
-  deep.addColorStop(0, "rgba(200,255,250,.95)"); deep.addColorStop(.18, "rgba(40,170,200,.85)");
-  deep.addColorStop(.6, "rgba(8,40,70,.9)"); deep.addColorStop(1, "rgba(2,12,24,.95)");
-  ctx.fillStyle = deep; ctx.fillRect(-rx, -ry, rx * 2, ry * 2);
-  // tourbillon dans le portail
-  ctx.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 6; i++) {
-    ctx.strokeStyle = `rgba(120,230,255,${.08 + i * .015})`; ctx.lineWidth = 3 * DPR;
-    ctx.beginPath();
-    for (let a = 0; a < Math.PI * 2.2; a += .08) {
-      const rr = (a / (Math.PI * 2.2)) * ry * .95;
-      const ang = a + t * (1.2 + i * .15) + i;
-      ctx.lineTo(Math.cos(ang) * rr * .72, Math.sin(ang) * rr);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // fumée bleue autour
-  ctx.globalCompositeOperation = "lighter";
-  for (const p of smoke) {
-    const ang = p.a + t * p.s * (p.z > .5 ? 1 : -1);
-    const rr = p.r + Math.sin(t * .7 + p.a * 3) * .08;
-    const x = Math.cos(ang) * rx * (1 + rr * .55), y = Math.sin(ang) * ry * (1 + rr * .4);
-    const g = ctx.createRadialGradient(x, y, 0, x, y, p.size * DPR * grow + .1);
-    g.addColorStop(0, `rgba(60,170,255,${.10 * grow})`); g.addColorStop(1, "rgba(60,170,255,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, p.size * DPR * grow + .1, 0, 7); ctx.fill();
-  }
-  ctx.globalCompositeOperation = "source-over";
-
-  // anneau doré + motifs art déco
-  if (rx > 1) {
-    const gold = ctx.createLinearGradient(0, -ry, 0, ry);
-    gold.addColorStop(0, "#f0e6d2"); gold.addColorStop(.5, "#c8aa6e"); gold.addColorStop(1, "#785a28");
-    ctx.strokeStyle = gold; ctx.lineWidth = Math.max(2, base * .06 * grow);
-    ctx.shadowColor = "rgba(240,200,120,.6)"; ctx.shadowBlur = 20 * DPR;
-    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, 7); ctx.stroke();
-    ctx.lineWidth = Math.max(1, base * .012 * grow);
-    ctx.beginPath(); ctx.ellipse(0, 0, rx * 1.12, ry * 1.09, 0, 0, 7); ctx.stroke();
-    ctx.shadowBlur = 0;
-    // rayons qui tournent doucement
-    ctx.fillStyle = "#c8aa6e";
-    const n = 12;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + t * .15;
-      const big = i % 3 === 0;
-      const x1 = Math.cos(a) * rx * 1.16, y1 = Math.sin(a) * ry * 1.12;
-      const x2 = Math.cos(a) * rx * (big ? 1.34 : 1.24), y2 = Math.sin(a) * ry * (big ? 1.26 : 1.19);
-      ctx.strokeStyle = "#c8aa6e"; ctx.lineWidth = (big ? 4 : 2) * DPR * grow;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      if (big) { ctx.save(); ctx.translate(x2, y2); ctx.rotate(a + Math.PI / 4);
-        const s = 7 * DPR * grow; ctx.fillRect(-s / 2, -s / 2, s, s); ctx.restore(); }
-    }
-  }
-  // éclat final quand on accepte
-  if (state === "closing" && endKind === "yes") {
-    const k = (now - tEnd) / 1000;
-    const flash = Math.max(0, 1 - Math.abs(k - .9) * 3);
-    if (flash > 0) { const f = ctx.createRadialGradient(0, 0, 0, 0, 0, base * 1.6);
-      f.addColorStop(0, `rgba(220,255,255,${flash})`); f.addColorStop(1, "rgba(220,255,255,0)");
-      ctx.fillStyle = f; ctx.beginPath(); ctx.arc(0, 0, base * 1.6, 0, 7); ctx.fill(); }
-  }
-  ctx.restore();
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-requestAnimationFrame(() => document.body.classList.add("on"));
-chime();
-
-function finish(accept) {
-  if (state !== "open") return;
-  state = "closing"; endKind = accept ? "yes" : "no"; tEnd = performance.now();
-  document.body.classList.add("closing");
-  const bye = document.getElementById("bye");
-  bye.textContent = accept ? "En route pour la Faille !" : "À la prochaine, invocateur";
-  bye.style.opacity = 1; setTimeout(() => bye.style.opacity = 0, 1000);
-  invoke("answer_signal", { accept });
-}
-document.getElementById("yes").onclick = () => finish(true);
-document.getElementById("no").onclick = () => finish(false);
-addEventListener("keydown", e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+start();
 </script>
 </body>
 </html>

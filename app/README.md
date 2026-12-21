@@ -6,11 +6,26 @@ Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barr
 
 - **Envoi** : double-clic sur le raccourci du bureau (Windows) ou ouverture de l'app (Mac) = signal envoyé à tous les potes du réseau + petite notif « Signal envoyé ». Aussi possible depuis l'icône (« Lancer le signal »).
 - **Anti-spam** : impossible de relancer pendant 5 minutes (l'icône devient un anneau vide, et une notif « Patience » s'affiche si on essaie).
-- **Réception** : superposition plein écran, léger assombrissement, portail provisoire animé (en attendant la vidéo Blender), boutons « Signal accepté » / « Refuser » (Entrée / Échap).
+- **Réception** : superposition plein écran, léger assombrissement, portail Blitzcrank (vidéos Blender transparentes), boutons « Accepter » / « Refuser » sous Blitzcrank (Entrée / Échap).
+  Enchaînement : intro une fois → boucle d'attente de 32 s → fin « accepte », « refuse » ou « timeout » (5 min sans réponse). La réponse attend le prochain point de repos de la boucle (toutes les 4 s, voir `ui/video/portail_e3_reperes.json`) pour enchaîner la fin sans saut ; les fins sont préchargées.
 - **Déjà en plein écran** (jeu, film) : juste un petit son. On peut répondre depuis l'icône (« Accepter » / « Refuser »).
 - **Acceptation** : tous les autres reçoivent une notif en haut à droite, style fenêtre LoL, avec un message qui varie (« X a rejoint l'escouade », « X débarque sur la Faille »…).
-- **Suivi** : pendant 5 minutes, le menu de l'icône montre la réponse de chaque pote : ✅ accepté, ❌ refusé, 👀 a vu le signal, 💤 pas de réponse. Le refus n'est visible que par l'expéditeur.
+- **Suivi** : un clic sur l'icône ouvre le panneau Hextech : bouton « Lancer le signal » (avec compte à rebours des 5 minutes), réponse de chaque pote (a rejoint, a refusé, a vu le signal, pas de réponse), pseudo, lancement au démarrage, quitter. Le refus n'est visible que par l'expéditeur.
 - **Discrète** : lancée au démarrage (option dans le menu de l'icône), aucune fenêtre au repos, pas d'icône dans le Dock, 0 % de processeur au repos (le réseau dort tant que rien n'arrive, aucun minuteur).
+
+## Style Hextech des fenêtres
+
+Inspiré de « Hextech Visual Design // Wild Rift » et « League of Legends Hextech Visual Identity » (Behance) : métal doré (boutons or, équerres), magie bleue réservée à l'action principale, formes carré / losange / cercle.
+Couleurs : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tout est dans `ui/` :
+
+- `hextech.css` : couleurs, polices (Cinzel pour les titres, Mulish pour le texte, dans `ui/fonts/`), boutons à angles coupés, séparateurs.
+- `smoke.png` : fumée bleue en filaments, générée par `tools/make_smoke.py`.
+- `hextech.js` : dessine le cadre doré en SVG autour d'un élément (`HX.frame(el)`).
+- `toast.html` : notifications en haut à droite (« X a rejoint l'escouade », « Signal envoyé », « Patience »).
+- `panel.html` : panneau de l'icône. Il remplace l'ancien menu natif (qu'on ne peut pas styler) ; il se ferme quand on clique ailleurs.
+- `settings.html` : fenêtre de bienvenue / pseudo, sans bordure système.
+
+`ui/overlay.html` (le portail plein écran) joue les vidéos Blender du portail (voir « Réception » plus haut).
 
 ## Comment ça marche (réseau local)
 
@@ -25,6 +40,7 @@ Fichier de réglages :
 ```bash
 cd app
 npm install
+tools/preparer_videos.sh         # copie les vidéos du portail dans ui/video (+ HEVC alpha sur Mac)
 npx tauri dev                    # version de test
 npx tauri build --bundles app    # app Mac (.app)
 ```
@@ -49,6 +65,5 @@ Construit automatiquement par GitHub Actions (`.github/workflows/build.yml`) à 
 
 ## À remplacer plus tard
 
-- Le portail provisoire (`ui/overlay.html`, canvas) par la vidéo Blender à fond transparent : la balise `<video id="video">` est déjà en place.
 - Le son de réception (provisoire : « Glass » sur Mac, son de notification système sur Windows, petit carillon synthétisé dans le portail).
 - Les icônes (générées par `tools/make_icons.py`, puis `npm run icons`).

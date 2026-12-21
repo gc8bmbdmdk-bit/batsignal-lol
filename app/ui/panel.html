@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bat Signal</title>
+<link rel="stylesheet" href="hextech.css">
+<style>
+  /* Fenêtre de 360 px de large : 10 px de marge transparente de chaque côté pour l'ombre. */
+  .panel { position: absolute; left: 10px; right: 10px; top: 10px; padding: 22px 20px 16px; animation: pop .22s cubic-bezier(.2, .9, .3, 1.1); }
+  @keyframes pop { from { opacity: 0; transform: translateY(var(--from, 8px)) scale(.98); } }
+  header { display: flex; align-items: center; gap: 14px; }
+  .emblem { position: relative; width: 52px; height: 52px; flex: none; display: grid; place-items: center; }
+  .emblem svg.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .emblem .core { position: absolute; inset: 8px; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 40%, #8ff4ff 0%, #0ac8b9 28%, #07404a 68%, #02131a 100%); box-shadow: 0 0 16px rgba(10, 200, 185, .55), inset 0 0 10px rgba(0, 0, 0, .55); color: var(--gold-hi); }
+  .emblem.wait .core { background: radial-gradient(circle at 50% 40%, #fff2c8 0%, #c8aa6e 30%, #5a4119 70%, #1b1206 100%); box-shadow: 0 0 16px rgba(200, 170, 110, .5), inset 0 0 10px rgba(0, 0, 0, .55); color: #1b1206; }
+  .emblem .core svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .head-txt .state { font-size: 17px; line-height: 1.2; margin-top: 3px; }
+  .lead { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .lead b { color: var(--gold-hi); font-weight: 700; }
+
+  .btn.big { width: 100%; padding: 14px 20px; font-size: 14px; --c: 10px; }
+  /* barre d'énergie hextech : temps restant avant de pouvoir relancer */
+  .cool { margin-top: 12px; height: 8px; position: relative; background: #04111a; clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%); box-shadow: inset 0 0 0 1px rgba(10, 200, 185, .5); }
+  .cool i { position: absolute; left: 2px; top: 2px; bottom: 2px; transition: width 1s linear;
+    background: linear-gradient(90deg, #0a6f7d, #0ac8b9 60%, #bffaff); }
+  .cool i::after { content: ""; position: absolute; right: -2px; top: -3px; bottom: -3px; width: 8px; background: radial-gradient(circle, #fff, rgba(143, 244, 255, .0) 70%); animation: breathe 1.4s ease-in-out infinite; }
+
+  .incoming { position: relative; margin-bottom: 12px; padding: 12px 14px 14px; text-align: center; border: 1px solid rgba(10, 200, 185, .55);
+    background: radial-gradient(ellipse at 50% 0, rgba(10, 200, 185, .22), rgba(1, 10, 19, .4) 70%); clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%, 0 10px); }
+  .incoming .who { font-family: var(--serif); font-weight: 700; font-size: 14.5px; color: var(--gold-hi); letter-spacing: .03em; margin: 4px 0 10px; line-height: 1.3; }
+  .incoming .duo { display: flex; gap: 8px; }
+  .incoming .btn { flex: 1; padding: 10px 8px; font-size: 11.5px; letter-spacing: .12em; }
+
+  .squad-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .squad-head small { font-size: 10.5px; color: var(--muted); }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  li { display: flex; align-items: center; gap: 11px; padding: 7px 10px 7px 8px; background: linear-gradient(90deg, rgba(200, 170, 110, .08), rgba(200, 170, 110, .02));
+    border-left: 2px solid rgba(200, 170, 110, .35); }
+  li.st-accepted { border-left-color: var(--hex); background: linear-gradient(90deg, rgba(10, 200, 185, .16), rgba(10, 200, 185, .02)); }
+  li.st-refused { border-left-color: var(--red); background: linear-gradient(90deg, rgba(232, 64, 87, .14), rgba(232, 64, 87, .02)); }
+  .av { position: relative; width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; font-family: var(--serif); font-weight: 700; font-size: 13px; color: var(--gold-hi);
+    background: radial-gradient(circle at 50% 35%, #1b2b3f, #050d17); box-shadow: 0 0 0 1.5px var(--gold-lo), 0 0 0 3px rgba(1, 10, 19, .9), 0 0 0 3.8px rgba(200, 170, 110, .45); }
+  .st-accepted .av { box-shadow: 0 0 0 1.5px var(--hex), 0 0 0 3px rgba(1, 10, 19, .9), 0 0 10px 2px rgba(10, 200, 185, .45); }
+  .st-refused .av { box-shadow: 0 0 0 1.5px var(--red), 0 0 0 3px rgba(1, 10, 19, .9); }
+  .nm { flex: 1; min-width: 0; font-weight: 700; font-size: 13.5px; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: flex; align-items: center; gap: 9px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
+    .st-accepted .pill { color: var(--hex-hi); }
+  .st-refused .pill { color: #ff7b8d; }
+  .st-seen .pill { color: var(--gold); animation: breathe 1.6s ease-in-out infinite; }
+  .st-none .pill, .st-idle .pill { color: var(--muted); font-weight: 600; }
+  @keyframes breathe { 50% { opacity: .45; } }
+  .note { margin: 8px 2px 0; font-size: 11px; color: var(--muted); }
+  .empty { font-size: 12.5px; line-height: 1.5; color: var(--muted); padding: 4px 2px; }
+
+  footer { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px; font-size: 12.5px; }
+  .link { white-space: nowrap; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--gold); display: flex; align-items: center; gap: 7px; }
+  .link.wide { width: 100%; justify-content: space-between; }
+  .link:hover { color: var(--gold-hi); text-shadow: 0 0 8px rgba(200, 170, 110, .6); }
+  .link svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .link.quit { color: #b86a74; }
+  .link.quit:hover { color: #ff7b8d; text-shadow: 0 0 8px rgba(232, 64, 87, .6); }
+  .link b { color: var(--gold-hi); }
+  /* interrupteur façon bouton hextech */
+  .sw { position: relative; width: 40px; height: 18px; cursor: pointer; background: none; border: 0; padding: 0; }
+  .sw::before { content: ""; position: absolute; inset: 3px 0; background: #07121c; box-shadow: inset 0 0 0 1px var(--gold-lo); clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 6px 100%, 0 50%); }
+  .sw i { position: absolute; top: 2px; left: 4px; width: 14px; height: 14px; background: var(--muted); transform: rotate(45deg) scale(.78); transition: all .18s ease; }
+  .sw.on::before { box-shadow: inset 0 0 0 1px var(--hex); background: #06242a; }
+  .sw.on i { left: 22px; background: var(--hex-hi); box-shadow: 0 0 10px 2px rgba(10, 200, 185, .8); }
+</style>
+</head>
+<body>
+<div class="panel" id="p">
+  <header>
+    <div class="emblem" id="emb">
+      <svg class="ring" viewBox="0 0 52 52" aria-hidden="true">
+        <defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0e6d2"/><stop offset=".45" stop-color="#c8aa6e"/><stop offset="1" stop-color="#785a28"/></linearGradient></defs>
+        <circle cx="26" cy="26" r="24.4" fill="#010a13" stroke="url(#pg)" stroke-width="2.2"/>
+        <circle cx="26" cy="26" r="21" fill="none" stroke="#c8aa6e" stroke-opacity=".7" stroke-width="1.1" stroke-dasharray="1.1 4.1"/>
+        <path d="M26 .5 L28.8 3.4 L26 6.3 L23.2 3.4 Z" fill="#f0e6d2"/>
+      </svg>
+      <div class="core"><svg viewBox="0 0 24 24" id="emb-i"></svg></div>
+    </div>
+    <div class="head-txt"><div class="kicker">Bat Signal</div><div class="state gold-text" id="state"></div></div>
+  </header>
+  <p class="lead" id="lead"></p>
+  <div class="rule chev"><i></i></div>
+  <div id="inc"></div>
+  <button class="btn primary big" id="send"></button>
+  <div class="cool" id="cool" hidden><i id="cool-i"></i></div>
+  <div class="rule"><i></i></div>
+  <div class="squad-head"><span class="kicker">L'escouade</span><small id="count"></small></div>
+  <div id="squad"></div>
+  <div class="rule"><i></i></div>
+  <footer>
+    <div class="row"><button class="link" id="me"></button></div>
+    <div class="row"><button class="link wide" id="auto-l"><span>Lancer au démarrage</span><span class="sw" id="auto"><i></i></span></button></div>
+    <div class="row"><button class="link quit" id="quit"><svg viewBox="0 0 24 24"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9"/></svg>Quitter Bat Signal</button></div>
+  </footer>
+</div>
+<script src="hextech.js"></script>
+<script>
+const invoke = (c, a) => window.__TAURI__ ? window.__TAURI__.core.invoke(c, a) : Promise.resolve();
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+const IC = {
+  signal: '<circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none"/><path d="M7.6 7.6a6.2 6.2 0 0 0 0 8.8M16.4 7.6a6.2 6.2 0 0 1 0 8.8M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
+  wait: '<path d="M7 4h10M7 20h10M8 4v3.2L12 12l-4 4.8V20M16 4v3.2L12 12l4 4.8V20"/>',
+  ok: '<path d="M5 12.5 10 17.5 19 7"/>',
+  no: '<path d="M6 6l12 12M18 6 6 18"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5Z"/>',
+  pen: '<path d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1ZM14 7l3 3"/>'
+};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+const LABEL = {
+  accepted: ["ok", "A rejoint"], refused: ["no", "A refusé"], seen: ["eye", "A vu le signal…"],
+  none: ["moon", "Pas de réponse"], idle: ["", "Dans l'escouade"]
+};
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const long = s => s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`;
+
+let last = null, lastH = 0, shown = false;
+function render(v) {
+  last = v;
+  const waiting = !v.ready;
+  $("emb").classList.toggle("wait", waiting);
+  $("emb-i").innerHTML = waiting ? IC.wait : IC.signal;
+  $("state").textContent = waiting ? "Signal lancé" : "Prêt à lancer";
+  $("lead").innerHTML = waiting
+    ? `Tu pourras relancer le signal dans <b>${long(v.remaining)}</b>. Les réponses de l'escouade s'affichent ici.`
+    : "Un clic et tout l'escouade reçoit l'appel pour rejoindre la Faille.";
+
+  $("inc").innerHTML = v.incoming
+    ? `<div class="incoming"><div class="kicker">◆ Appel entrant ◆</div><div class="who">${esc(v.incoming)} t'appelle sur la Faille !</div>
+       <div class="duo"><button class="btn primary" data-act="accept">Accepter</button><button class="btn danger" data-act="refuse">Refuser</button></div></div>`
+    : "";
+
+  const b = $("send");
+  b.disabled = waiting;
+  b.textContent = waiting ? `Relance dans ${mmss(v.remaining)}` : "Lancer le signal";
+  b.dataset.act = "send";
+  $("cool").hidden = !waiting;
+  if (waiting) $("cool-i").style.width = `calc(${Math.max(0, Math.min(1, v.remaining / v.total)) * 100}% - 2px)`;
+
+  $("count").textContent = v.peers.length ? `${v.peers.length} invocateur${v.peers.length > 1 ? "s" : ""}` : "";
+  if (!v.peers.length) {
+    $("squad").innerHTML = `<div class="empty">Aucun pote trouvé pour l'instant. Ils apparaîtront ici dès qu'ils lanceront l'app sur le même réseau.</div>`;
+  } else {
+    $("squad").innerHTML = "<ul>" + v.peers.map(p => {
+      const [ic, txt] = LABEL[p.status] || LABEL.idle;
+      return `<li class="st-${p.status}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? `<span class="dm">${svg(ic)}</span>` : ""}${txt}</span></li>`;
+    }).join("") + "</ul>" + (v.peers.some(p => p.status === "refused") ? '<div class="note">Les refus ne sont visibles que par toi.</div>' : "");
+  }
+  $("me").innerHTML = `${svg("pen")}<span>Pseudo : <b>${esc(v.name)}</b></span>`;
+  $("auto").classList.toggle("on", v.autostart);
+
+  // La fenêtre épouse la hauteur du contenu.
+  const h = Math.ceil($("p").offsetHeight) + 20;
+  if (h !== lastH || !shown) { lastH = h; shown = true; invoke("resize_panel", { height: h }); }
+}
+
+async function poll() { try { render(await invoke("get_panel")); } catch (e) {} }
+document.body.addEventListener("click", e => {
+  const t = e.target.closest("button, .link");
+  if (!t) return;
+  const act = t.dataset.act || ({ me: "settings", "auto-l": "autostart", quit: "quit" })[t.id];
+  if (!act || t.disabled) return;
+  invoke("panel_action", { id: act }).then(poll);
+});
+window.addEventListener("keydown", e => { if (e.key === "Escape") invoke("close_window"); });
+
+HX.frame($("p"), { cut: 16 });
+$("p").classList.add("intro");
+// L'animation d'ouverture ne se joue qu'une fois (le cadre est redessiné quand la hauteur change).
+setTimeout(() => $("p").classList.remove("intro"), 1300);
+poll();
+// Rafraîchi chaque seconde seulement pendant que le panneau est ouvert (la fenêtre est détruite à la fermeture).
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

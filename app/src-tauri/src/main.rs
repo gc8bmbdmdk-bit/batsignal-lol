@@ -13,9 +13,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// Journal de debug (seulement dans la version de test).
@@ -281,8 +283,9 @@ fn on_incoming(app: &AppHandle, sig: String, from_name: String) {
         if g.incoming.as_ref().map(|i| i.sig == sig).unwrap_or(false) {
             g.incoming = None;
             drop(g);
+            // Le portail joue sa séquence « timeout » au prochain repos, puis se ferme seul.
             if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.destroy();
+                let _ = w.eval("window.batTimeout && batTimeout()");
             }
             refresh_tray(&app);
         }
@@ -348,7 +351,14 @@ fn open_overlay(app: &AppHandle, from_name: &str) {
         let _ = w.destroy();
     }
     let (x, y, w, h) = target_screen(app).unwrap_or((0.0, 0.0, 1440.0, 900.0));
-    let data = serde_json::json!({ "from": from_name });
+    // Test seulement : BATSIGNAL_DEMO=<fichier> contenant « accepte 14 » ou « refuse 14 »
+    // fait cliquer le bouton tout seul au bout de 14 s (pour filmer la démo sans toucher la souris).
+    let demo = if cfg!(debug_assertions) {
+        std::env::var("BATSIGNAL_DEMO").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let data = serde_json::json!({ "from": from_name, "demo": demo.trim() });
     let built = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
         .title("Bat Signal")
         .decorations(false)
@@ -386,7 +396,8 @@ fn show_toast(app: &AppHandle, title: &str, text: &str, kind: &str) {
             (m.position().x as f64 / sf, m.position().y as f64 / sf, m.size().width as f64 / sf, 0.0)
         })
         .unwrap_or((0.0, 0.0, 1440.0, 0.0));
-    let (tw, th) = (380.0, 104.0);
+    // 420 × 124 : le cadre fait 400 × 104, plus 10 px de marge pour l'ombre.
+    let (tw, th) = (420.0, 124.0);
     let top = if cfg!(target_os = "macos") { 34.0 } else { 16.0 };
     let data = serde_json::json!({ "title": title, "text": text, "kind": kind });
     let _ = WebviewWindowBuilder::new(app, format!("toast{n}"), WebviewUrl::App("toast.html".into()))
@@ -399,7 +410,7 @@ fn show_toast(app: &AppHandle, title: &str, text: &str, kind: &str) {
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .focused(false)
-        .position(sx + sw - tw - 12.0, sy + top + open * (th + 6.0))
+        .position(sx + sw - tw - 2.0, sy + top + open * (th - 14.0))
         .inner_size(tw, th)
         .initialization_script(format!("window.__TOAST = {data};"))
         .build();
@@ -414,7 +425,11 @@ fn open_settings(app: &AppHandle, welcome: bool) {
     let data = serde_json::json!({ "welcome": welcome });
     if let Ok(w) = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Bat Signal LoL")
-        .inner_size(440.0, 470.0)
+        // Fenêtre sans bordure système : le cadre Hextech est dessiné par la page.
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .inner_size(470.0, 500.0)
         .resizable(false)
         .center()
         .focused(true)
@@ -443,93 +458,174 @@ fn tray_icon(ready: bool) -> Image<'static> {
     Image::from_bytes(bytes).expect("icône")
 }
 
-fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, bool, String)> {
+/// État de l'icône : prête ou non, et infobulle.
+fn tray_state(app: &AppHandle) -> (bool, String) {
     let s = shared(app);
     let g = s.inner.lock().unwrap();
     let rem = g.remaining();
-    let ready = rem.is_none();
-    let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
-    let label = |t: &str| MenuItem::with_id(app, "-", t, false, None::<&str>);
-    let sep = || PredefinedMenuItem::separator(app);
-
     let tip = match rem {
         None => "Bat Signal prêt".to_string(),
         Some(d) => format!("Signal lancé · relance possible dans {}", fmt_duration(d)),
     };
-    items.push(Box::new(label(&tip)?));
-    items.push(Box::new(MenuItem::with_id(app, "send", "Lancer le signal", ready, None::<&str>)?));
+    (rem.is_none(), tip)
+}
 
-    if let Some(inc) = &g.incoming {
-        items.push(Box::new(sep()?));
-        items.push(Box::new(label(&format!("{} t'appelle sur la Faille !", inc.from_name))?));
-        items.push(Box::new(MenuItem::with_id(app, "accept", "Accepter", true, None::<&str>)?));
-        items.push(Box::new(MenuItem::with_id(app, "refuse", "Refuser", true, None::<&str>)?));
+// ---------------------------------------------------------------- panneau de l'icône
+
+/// Ce que la page du panneau affiche (remplace l'ancien menu natif, impossible à styler).
+#[derive(Serialize)]
+struct PanelPeer {
+    name: String,
+    /// accepted | refused | seen | none | idle
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct PanelView {
+    name: String,
+    ready: bool,
+    remaining: u64,
+    total: u64,
+    incoming: Option<String>,
+    peers: Vec<PanelPeer>,
+    autostart: bool,
+}
+
+const PANEL_W: f64 = 360.0;
+/// Dernière fermeture du panneau par perte de focus (pour ne pas le rouvrir
+/// aussitôt quand le clic qui l'a fermé tombe sur l'icône).
+static PANEL_CLOSED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Ancrage du panneau : (x, bord de l'icône en y, ouvert vers le haut ?).
+static PANEL_ANCHOR: Mutex<(f64, f64, bool)> = Mutex::new((0.0, 0.0, false));
+
+fn panel_view(app: &AppHandle) -> PanelView {
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let s = shared(app);
+    let g = s.inner.lock().unwrap();
+    let rem = g.remaining();
+    let mut peers: Vec<PanelPeer> = if g.sig.is_some() {
+        g.statuses
+            .iter()
+            .map(|(id, st)| PanelPeer {
+                name: g.cfg.peers.get(id).cloned().unwrap_or_else(|| "?".into()),
+                status: match st {
+                    Status::Accepted => "accepted",
+                    Status::Refused => "refused",
+                    Status::Seen => "seen",
+                    Status::NoAnswer => "none",
+                },
+            })
+            .collect()
+    } else {
+        g.cfg.peers.values().map(|n| PanelPeer { name: n.clone(), status: "idle" }).collect()
+    };
+    peers.sort_by_key(|p| p.name.to_lowercase());
+    PanelView {
+        name: g.cfg.name.clone(),
+        ready: rem.is_none(),
+        remaining: rem.map(|d| d.as_secs() + 1).unwrap_or(0),
+        total: cooldown().as_secs().max(1),
+        incoming: g.incoming.as_ref().map(|i| i.from_name.clone()),
+        peers,
+        autostart,
     }
+}
 
-    if g.sig.is_some() {
-        items.push(Box::new(sep()?));
-        if g.statuses.is_empty() {
-            items.push(Box::new(label("Aucun pote trouvé sur le réseau pour l'instant")?));
-        } else {
-            items.push(Box::new(label("Réponses de l'escouade :")?));
-            let mut rows: Vec<(String, Status)> = g
-                .statuses
-                .iter()
-                .map(|(id, st)| (g.cfg.peers.get(id).cloned().unwrap_or_else(|| "?".into()), *st))
-                .collect();
-            rows.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-            for (name, st) in rows {
-                let txt = match st {
-                    Status::Accepted => format!("✅ {name} : accepté"),
-                    Status::Refused => format!("❌ {name} : refusé"),
-                    Status::Seen => format!("👀 {name} : a vu le signal…"),
-                    Status::NoAnswer => format!("💤 {name} : pas de réponse"),
-                };
-                items.push(Box::new(label(&txt)?));
+fn close_panel(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("panel") {
+        let _ = w.destroy();
+    }
+}
+
+/// Ouvre (ou ferme) le panneau près de l'icône. `rect` = position de l'icône
+/// dans la barre ; `click` = position du curseur (secours si `rect` est vide).
+fn toggle_panel(app: &AppHandle, rect: &Rect, click: tauri::PhysicalPosition<f64>) {
+    if app.get_webview_window("panel").is_some() {
+        close_panel(app);
+        return;
+    }
+    if PANEL_CLOSED_AT.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(350)) {
+        return;
+    }
+    let monitors = app.available_monitors().unwrap_or_default();
+    let mon = monitors
+        .iter()
+        .find(|m| {
+            let (p, z) = (m.position(), m.size());
+            click.x >= p.x as f64
+                && click.x < p.x as f64 + z.width as f64
+                && click.y >= p.y as f64
+                && click.y < p.y as f64 + z.height as f64
+        })
+        .cloned()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(mon) = mon else { return };
+    let sf = mon.scale_factor();
+    let (mp, mz) = (mon.position(), mon.size());
+    let (mx, my, mw, mh) = (mp.x as f64 / sf, mp.y as f64 / sf, mz.width as f64 / sf, mz.height as f64 / sf);
+
+    let rp = rect.position.to_physical::<f64>(sf);
+    let rs = rect.size.to_physical::<f64>(sf);
+    let (cx, top, bottom) = if rs.width > 0.0 && rs.height > 0.0 {
+        ((rp.x + rs.width / 2.0) / sf, rp.y / sf, (rp.y + rs.height) / sf)
+    } else {
+        (click.x / sf, click.y / sf, click.y / sf)
+    };
+    let above = opens_upward(top, my, mh);
+    let x = (cx - PANEL_W / 2.0).clamp(mx + 4.0, (mx + mw - PANEL_W - 4.0).max(mx + 4.0));
+    let edge = if above { top - 4.0 } else { bottom + 4.0 };
+    *PANEL_ANCHOR.lock().unwrap() = (x, edge, above);
+
+    let built = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+        .title("Bat Signal")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible_on_all_workspaces(true)
+        // Affichée par la page une fois sa hauteur connue (voir resize_panel).
+        .visible(false)
+        .focused(true)
+        .position(x, if above { edge - 320.0 } else { edge })
+        .inner_size(PANEL_W, 320.0)
+        .build();
+    if let Ok(win) = built {
+        let app2 = app.clone();
+        let w2 = win.clone();
+        win.on_window_event(move |ev| {
+            // Un clic ailleurs ferme le panneau, comme un menu.
+            if let WindowEvent::Focused(false) = ev {
+                *PANEL_CLOSED_AT.lock().unwrap() = Some(Instant::now());
+                let w3 = w2.clone();
+                let _ = app2.run_on_main_thread(move || {
+                    let _ = w3.destroy();
+                });
             }
-        }
+        });
     }
+}
 
-    items.push(Box::new(sep()?));
-    items.push(Box::new(MenuItem::with_id(
-        app,
-        "settings",
-        format!("Pseudo : {}…", g.cfg.name),
-        true,
-        None::<&str>,
-    )?));
-    drop(g);
-    let auto = app.autolaunch().is_enabled().unwrap_or(false);
-    items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "autostart",
-        "Lancer au démarrage",
-        true,
-        auto,
-        None::<&str>,
-    )?));
-    items.push(Box::new(MenuItem::with_id(app, "quit", "Quitter Bat Signal", true, None::<&str>)?));
-
-    let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|b| b.as_ref()).collect();
-    Ok((Menu::with_items(app, &refs)?, ready, tip))
+/// Barre en bas de l'écran (Windows) : le panneau s'ouvre vers le haut.
+fn opens_upward(icon_top: f64, mon_y: f64, mon_h: f64) -> bool {
+    icon_top > mon_y + mon_h / 2.0
 }
 
 fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else { return };
-    if let Ok((menu, ready, tip)) = build_menu(app) {
-        if cfg!(debug_assertions) {
-            let s = shared(app);
-            let g = s.inner.lock().unwrap();
-            let st: Vec<String> = g.statuses.iter().map(|(id, st)| format!("{}={}", g.cfg.peers.get(id).cloned().unwrap_or_default(), match st { Status::Accepted => "accepté", Status::Refused => "refusé", Status::Seen => "a vu", Status::NoAnswer => "rien" })).collect();
-            dlog!("icône : {tip} | {}", st.join(", "));
-        }
-        let _ = tray.set_menu(Some(menu));
-        #[cfg(target_os = "macos")]
-        let _ = tray.set_icon_templated(Some(tray_icon(ready)));
-        #[cfg(not(target_os = "macos"))]
-        let _ = tray.set_icon(Some(tray_icon(ready)));
-        let _ = tray.set_tooltip(Some(tip));
+    let (ready, tip) = tray_state(app);
+    if cfg!(debug_assertions) {
+        let s = shared(app);
+        let g = s.inner.lock().unwrap();
+        let st: Vec<String> = g.statuses.iter().map(|(id, st)| format!("{}={}", g.cfg.peers.get(id).cloned().unwrap_or_default(), match st { Status::Accepted => "accepté", Status::Refused => "refusé", Status::Seen => "a vu", Status::NoAnswer => "rien" })).collect();
+        dlog!("icône : {tip} | {}", st.join(", "));
     }
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_icon_templated(Some(tray_icon(ready)));
+    #[cfg(not(target_os = "macos"))]
+    let _ = tray.set_icon(Some(tray_icon(ready)));
+    let _ = tray.set_tooltip(Some(tip));
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -537,8 +633,10 @@ fn on_menu(app: &AppHandle, id: &str) {
         "send" => send_signal(app),
         "accept" | "refuse" => {
             answer(app, id == "accept");
+            // Réponse depuis l'icône : le portail joue la fin choisie, puis se ferme seul.
             if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.destroy();
+                let js = if id == "accept" { "batAnswer(true)" } else { "batAnswer(false)" };
+                let _ = w.eval(&format!("window.batAnswer && {js}"));
             }
         }
         "settings" => open_settings(app, false),
@@ -561,6 +659,42 @@ fn on_menu(app: &AppHandle, id: &str) {
 #[tauri::command]
 fn answer_signal(app: AppHandle, accept: bool) {
     answer(&app, accept);
+}
+
+#[tauri::command]
+fn get_panel(app: AppHandle) -> PanelView {
+    panel_view(&app)
+}
+
+/// Boutons du panneau : mêmes actions que l'ancien menu.
+#[tauri::command]
+fn panel_action(app: AppHandle, id: String) {
+    on_menu(&app, &id);
+    if id != "autostart" {
+        close_panel(&app);
+    }
+}
+
+/// La page donne la hauteur de son contenu : on ajuste la fenêtre, on la place
+/// contre l'icône et on l'affiche.
+#[tauri::command]
+fn resize_panel(app: AppHandle, height: f64) {
+    let Some(w) = app.get_webview_window("panel") else { return };
+    let (x, edge, above) = *PANEL_ANCHOR.lock().unwrap();
+    // Jamais plus haut que l'écran.
+    let max_h = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.size().height as f64 / m.scale_factor() - 40.0)
+        .unwrap_or(900.0);
+    let h = height.clamp(120.0, max_h);
+    let _ = w.set_size(LogicalSize::new(PANEL_W, h));
+    let _ = w.set_position(LogicalPosition::new(x, if above { edge - h } else { edge }));
+    if !w.is_visible().unwrap_or(false) {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 #[tauri::command]
@@ -643,6 +777,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             answer_signal,
             close_window,
+            get_panel,
+            panel_action,
+            resize_panel,
             get_settings,
             save_name,
             forget_peers
@@ -679,17 +816,28 @@ fn main() {
             inner.save();
             app.manage(Shared { inner: Mutex::new(inner), sock, listen });
 
-            let (menu, ready, tip) = build_menu(&handle)?;
+            let (ready, tip) = tray_state(&handle);
             let tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
             let tray = tray.icon_templated(tray_icon(ready));
             #[cfg(not(target_os = "macos"))]
             let tray = tray.icon(tray_icon(ready));
+            // Plus de menu natif : un clic sur l'icône ouvre le panneau Hextech.
             tray
                 .tooltip(tip)
-                .menu(&menu)
-                .show_menu_on_left_click(true)
-                .on_menu_event(|app, ev| on_menu(app, ev.id.as_ref()))
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left | MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        rect,
+                        position,
+                        ..
+                    } = ev
+                    {
+                        toggle_panel(tray.app_handle(), &rect, position);
+                    }
+                })
                 .build(app)?;
 
             start_listeners(&handle);
@@ -697,6 +845,23 @@ fn main() {
                 let s = shared(&handle);
                 let (id, name) = s.inner.lock().unwrap().me();
                 net::broadcast(&s.sock, &Msg::Hello { id, name });
+            }
+
+            // Test seulement : BATSIGNAL_OPEN_PANEL=1 ouvre le panneau de l'icône au lancement
+            // (utile quand l'icône est introuvable, par exemple sur un serveur sans écran).
+            if cfg!(debug_assertions) && std::env::var("BATSIGNAL_OPEN_PANEL").is_ok() {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    let hh = h.clone();
+                    let _ = h.run_on_main_thread(move || {
+                        let rect = Rect {
+                            position: tauri::PhysicalPosition::new(1380.0, 2.0).into(),
+                            size: tauri::PhysicalSize::new(24.0, 22.0).into(),
+                        };
+                        toggle_panel(&hh, &rect, tauri::PhysicalPosition::new(1392.0, 12.0));
+                    });
+                });
             }
 
             if first_run {

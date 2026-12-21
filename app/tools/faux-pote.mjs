@@ -16,7 +16,10 @@ import crypto from "node:crypto";
 const PORT = 47474, MAGIC = "BATSIG1";
 const arg = n => process.argv.includes(n);
 const val = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
-const me = { id: crypto.randomUUID(), name: val("--name", "Max") };
+// Identifiant fixe par nom : relancer « Lux » 20 fois donne toujours le même pote, pas 20 Lux.
+const nom = val("--name", "Max");
+const h = crypto.createHash("sha1").update("faux-pote:" + nom).digest("hex");
+const me = { id: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`, name: nom };
 const mode = arg("--refuse") ? "refuse" : arg("--silent") ? "silent" : "accept";
 
 const enc = m => Buffer.concat([Buffer.from(MAGIC), Buffer.from(JSON.stringify(m))]);
@@ -67,5 +70,8 @@ out.bind(0, () => {
     broadcast({ t: "hello", ...me });
     if (arg("--signal")) setTimeout(() => { log("j'envoie un signal…"); broadcast({ t: "signal", ...me, sig: crypto.randomUUID() }); }, 1500);
     if (arg("--join")) setTimeout(() => { log("je rejoins l'escouade"); broadcast({ t: "joined", ...me, sig: crypto.randomUUID() }); }, 1500);
+    // --signal / --join : action ponctuelle, le faux pote s'en va ensuite (sinon chaque essai
+    // laisse un processus qui occupe le port). --reste pour le garder en ligne.
+    if ((arg("--signal") || arg("--join")) && !arg("--reste")) setTimeout(() => { log("terminé"); process.exit(0); }, 4000);
   });
 });

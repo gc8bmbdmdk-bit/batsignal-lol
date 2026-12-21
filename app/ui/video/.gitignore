@@ -1,0 +1,3 @@
+# Les vidéos (≈ 100 Mo) ne sont pas dans git : tools/preparer_videos.sh les copie et les convertit ici.
+*.webm
+*.mov
