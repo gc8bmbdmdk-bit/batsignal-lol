@@ -1,5 +1,5 @@
 {
   "_aide": "Serveur relais Supabase. url = Project URL, cle = clé publique (Publishable key ou anon). Voir serveur/GUIDE_SUPABASE.md.",
-  "url": "",
-  "cle": ""
+  "url": "https://hjjokcmwvngtcpdwgkzj.supabase.co",
+  "cle": "sb_publishable_MHQVBjhE0lw1RRAhcszHAw_z52D_V6N"
 }
