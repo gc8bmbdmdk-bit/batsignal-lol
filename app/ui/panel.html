@@ -49,6 +49,9 @@
   .st-refused .pill { color: #ff7b8d; }
   .st-seen .pill { color: var(--gold); animation: breathe 1.6s ease-in-out infinite; }
   .st-none .pill, .st-idle .pill { color: var(--muted); font-weight: 600; }
+  li.on.st-idle .pill { color: var(--hex-hi); }
+  li.on.st-idle .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--hex-hi); box-shadow: 0 0 8px var(--hex); }
+  li.off .nm, li.off .av { opacity: .55; }
   @keyframes breathe { 50% { opacity: .45; } }
   .note { margin: 8px 2px 0; font-size: 11px; color: var(--muted); }
   .empty { font-size: 12.5px; line-height: 1.5; color: var(--muted); padding: 4px 2px; }
@@ -116,7 +119,14 @@ const IC = {
 const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
 const LABEL = {
   accepted: ["ok", "A rejoint"], refused: ["no", "A refusé"], seen: ["eye", "A vu le signal…"],
-  none: ["moon", "Pas de réponse"], idle: ["", "Dans l'escouade"]
+  none: ["moon", "Pas de réponse"], idle: ["", "Dans l'escouade"],
+  // Mode en ligne : on sait qui est connecté.
+  online: ["", "En ligne"], offline: ["moon", "Hors ligne"]
+};
+const label = p => {
+  if (p.online === false && (p.status === "none" || p.status === "idle")) return LABEL.offline;
+  if (p.online === true && p.status === "idle") return LABEL.online;
+  return LABEL[p.status] || LABEL.idle;
 };
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const long = s => s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`;
@@ -144,13 +154,18 @@ function render(v) {
   $("cool").hidden = !waiting;
   if (waiting) $("cool-i").style.width = `calc(${Math.max(0, Math.min(1, v.remaining / v.total)) * 100}% - 2px)`;
 
-  $("count").textContent = v.peers.length ? `${v.peers.length} invocateur${v.peers.length > 1 ? "s" : ""}` : "";
+  const on = v.peers.filter(p => p.online).length;
+  $("count").textContent = v.mode === "injoignable" ? "serveur injoignable…"
+    : v.mode === "en_ligne" && v.peers.length ? `${on} en ligne sur ${v.peers.length}`
+    : v.peers.length ? `${v.peers.length} invocateur${v.peers.length > 1 ? "s" : ""}` : "";
   if (!v.peers.length) {
-    $("squad").innerHTML = `<div class="empty">Aucun pote trouvé pour l'instant. Ils apparaîtront ici dès qu'ils lanceront l'app sur le même réseau.</div>`;
+    $("squad").innerHTML = v.mode === "local"
+      ? `<div class="empty">Aucun pote trouvé pour l'instant. Ils apparaîtront ici dès qu'ils lanceront l'app sur le même réseau.</div>`
+      : `<div class="empty">Personne d'autre dans l'escouade pour l'instant. Donne le code d'escouade à tes potes (Réglages).</div>`;
   } else {
     $("squad").innerHTML = "<ul>" + v.peers.map(p => {
-      const [ic, txt] = LABEL[p.status] || LABEL.idle;
-      return `<li class="st-${p.status}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? `<span class="dm">${svg(ic)}</span>` : ""}${txt}</span></li>`;
+      const [ic, txt] = label(p);
+      return `<li class="st-${p.status}${p.online === true ? " on" : p.online === false ? " off" : ""}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? `<span class="dm">${svg(ic)}</span>` : ""}${txt}</span></li>`;
     }).join("") + "</ul>" + (v.peers.some(p => p.status === "refused") ? '<div class="note">Les refus ne sont visibles que par toi.</div>' : "");
   }
   $("me").innerHTML = `${svg("pen")}<span>Pseudo : <b>${esc(v.name)}</b></span>`;

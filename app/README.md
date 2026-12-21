@@ -1,4 +1,4 @@
-# Bat Signal LoL : l'app (V1, réseau local)
+# Bat Signal LoL : l'app (en ligne ou réseau local)
 
 Petite app Tauri (Windows + Mac) qui dort dans la zone de notification / la barre des menus et sert à appeler les potes sur la Faille.
 
@@ -26,6 +26,29 @@ Couleurs : bleu nuit, filets dorés art déco, losanges, lueur bleu hextech. Tou
 - `settings.html` : fenêtre de bienvenue / pseudo, sans bordure système.
 
 `ui/overlay.html` (le portail plein écran) n'est pas touché ici : il est repris avec les animations vidéo.
+
+## Comment ça marche en ligne (serveur relais)
+
+Les potes entrent tous le même **code d'escouade** dans les réglages (majuscules, espaces et accents ignorés). Le code ne quitte jamais l'ordinateur : l'app n'envoie que son empreinte SHA-256.
+
+- Serveur : un projet **Supabase gratuit**. Mise en place : [`serveur/GUIDE_SUPABASE.md`](../serveur/GUIDE_SUPABASE.md), avec le script [`serveur/supabase.sql`](../serveur/supabase.sql) (tables + 4 fonctions `bat_bonjour`, `bat_lancer`, `bat_repondre`, `bat_quitter`).
+- Actions = petits appels HTTPS à ces fonctions. Le serveur vérifie l'anti-spam (5 min), garde la **liste commune** de l'escouade (tous ceux qui ont entré le code), et prévient les autres en temps réel.
+- Réception = **une** connexion WebSocket (Supabase Realtime) : au repos l'app dort et ne se réveille que toutes les 25 s pour un battement de cœur. Reconnexion automatique (Wi-Fi coupé, veille).
+- Le panneau montre qui est **en ligne** / **hors ligne** (présence Realtime).
+- Un PC allumé moins de 5 min après un signal le reçoit quand même au démarrage (rattrapage).
+- Adresse + clé publique du serveur : intégrées à la compilation depuis `src-tauri/relais.json` (ou les secrets GitHub `BATSIGNAL_SUPABASE_URL` / `BATSIGNAL_SUPABASE_KEY`). Sans serveur, ou code d'escouade vide : mode réseau local ci-dessous.
+- `.github/workflows/serveur-reveil.yml` appelle `bat_ping` chaque jour pour que Supabase ne mette pas le projet en pause.
+
+**Tester en ligne** avec de faux potes (même code que dans l'app) :
+
+```bash
+node tools/faux-pote-en-ligne.mjs --code lespotes --name Max --accept
+node tools/faux-pote-en-ligne.mjs --code lespotes --name Léo --refuse
+node tools/faux-pote-en-ligne.mjs --code lespotes --name Sam --silent
+node tools/faux-pote-en-ligne.mjs --code lespotes --name Lux --signal --duree 30
+```
+
+Variables de test : `BATSIGNAL_SUPABASE_URL` / `BATSIGNAL_SUPABASE_KEY` (autre serveur, par exemple un Supabase local lancé avec `npx supabase start`), `BATSIGNAL_ESCOUADE=<code>` (version de test), `BATSIGNAL_MODE=local` (forcer le réseau local).
 
 ## Comment ça marche (réseau local)
 

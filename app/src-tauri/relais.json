@@ -1,0 +1,5 @@
+{
+  "_aide": "Serveur relais Supabase. url = Project URL, cle = clé publique (Publishable key ou anon). Voir serveur/GUIDE_SUPABASE.md.",
+  "url": "",
+  "cle": ""
+}

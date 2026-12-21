@@ -1,0 +1,23 @@
+name: Garder le serveur éveillé
+
+# L'offre gratuite de Supabase met un projet en pause après 7 jours sans
+# activité. Un petit appel par jour suffit à l'éviter (bat_ping ne modifie rien).
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ping
+        env:
+          URL_SECRET: ${{ secrets.BATSIGNAL_SUPABASE_URL }}
+          CLE_SECRET: ${{ secrets.BATSIGNAL_SUPABASE_KEY }}
+        run: |
+          URL="${URL_SECRET:-$(jq -r '.url // ""' app/src-tauri/relais.json)}"
+          CLE="${CLE_SECRET:-$(jq -r '.cle // ""' app/src-tauri/relais.json)}"
+          if [ -z "$URL" ] || [ -z "$CLE" ]; then echo "Serveur pas encore configuré."; exit 0; fi
+          curl -fsS -X POST "${URL%/}/rest/v1/rpc/bat_ping" -H "apikey: $CLE" -H "Content-Type: application/json" -d '{}'

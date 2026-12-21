@@ -3,14 +3,16 @@
 
 mod net;
 mod platform;
+mod relais;
 
 use net::Msg;
 use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -52,11 +54,14 @@ const JOIN_LINES: &[&str] = &[
 // ---------------------------------------------------------------- état
 
 #[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
 struct Config {
     id: String,
     name: String,
-    /// Potes déjà vus sur le réseau : id → pseudo.
+    /// Potes déjà vus sur le réseau local : id → pseudo.
     peers: BTreeMap<String, String>,
+    /// Code d'escouade (mode en ligne). Vide = mode réseau local.
+    escouade: String,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -70,7 +75,8 @@ enum Status {
 struct Incoming {
     sig: String,
     from_name: String,
-    addr: SocketAddr,
+    /// Adresse de l'expéditeur en réseau local ; None = signal reçu par le serveur relais.
+    retour: Option<SocketAddr>,
 }
 
 struct Inner {
@@ -82,6 +88,11 @@ struct Inner {
     incoming: Option<Incoming>,
     seen: VecDeque<String>,
     toast_seq: u64,
+    /// Mode en ligne : membres de l'escouade (id → pseudo), potes connectés en
+    /// ce moment, et état de la connexion au serveur relais.
+    membres: BTreeMap<String, String>,
+    presents: BTreeSet<String>,
+    connecte: bool,
 }
 
 struct Shared {
@@ -90,6 +101,8 @@ struct Shared {
     sock: UdpSocket,
     /// Écoute des diffusions sur le port commun.
     listen: UdpSocket,
+    /// Connexion au serveur relais (mode en ligne).
+    lien: Arc<relais::Lien>,
 }
 
 fn shared(app: &AppHandle) -> tauri::State<'_, Shared> {
@@ -107,6 +120,32 @@ impl Inner {
     }
     fn me(&self) -> (String, String) {
         (self.cfg.id.clone(), self.cfg.name.clone())
+    }
+    /// Session en ligne si un serveur est intégré à l'app et qu'un code
+    /// d'escouade est saisi (BATSIGNAL_MODE=local force le réseau local).
+    fn session(&self) -> Option<relais::Session> {
+        if std::env::var("BATSIGNAL_MODE").map(|m| m == "local").unwrap_or(false) {
+            return None;
+        }
+        if relais::normaliser(&self.cfg.escouade).len() < 4 {
+            return None;
+        }
+        Some(relais::Session {
+            serveur: relais::serveur()?,
+            escouade: relais::empreinte(&self.cfg.escouade),
+            id: self.cfg.id.clone(),
+        })
+    }
+    fn en_ligne(&self) -> bool {
+        self.session().is_some()
+    }
+    /// Les potes de l'escouade, selon le mode.
+    fn peers(&self) -> &BTreeMap<String, String> {
+        if self.en_ligne() {
+            &self.membres
+        } else {
+            &self.cfg.peers
+        }
     }
     fn remaining(&self) -> Option<Duration> {
         let t = self.last_sent?;
@@ -138,55 +177,119 @@ fn fmt_duration(d: Duration) -> String {
 
 // ---------------------------------------------------------------- envoi
 
+fn patience(app: &AppHandle, rem: Duration) {
+    show_toast(
+        app,
+        "Patience, invocateur",
+        &format!("Tu pourras relancer le signal dans {}", fmt_duration(rem)),
+        "info",
+    );
+}
+
 fn send_signal(app: &AppHandle) {
     let s = shared(app);
     let mut g = s.inner.lock().unwrap();
     if let Some(rem) = g.remaining() {
         drop(g);
-        show_toast(
-            app,
-            "Patience, invocateur",
-            &format!("Tu pourras relancer le signal dans {}", fmt_duration(rem)),
-            "info",
-        );
+        patience(app, rem);
         return;
     }
-    let sig = uuid::Uuid::new_v4().to_string();
-    g.sig = Some(sig.clone());
-    g.last_sent = Some(Instant::now());
-    g.statuses = g.cfg.peers.keys().map(|k| (k.clone(), Status::NoAnswer)).collect();
     let (id, name) = g.me();
+
+    // Mode en ligne : le serveur relais vérifie l'anti-spam et prévient tout le monde.
+    if let Some(sess) = g.session() {
+        // Bloque un 2e double-clic pendant l'appel au serveur.
+        g.last_sent = Some(Instant::now());
+        drop(g);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let r = sess.appel("bat_lancer", json!({ "p_pseudo": name, "p_duree_s": cooldown().as_secs() }));
+            match r {
+                Ok(r) if r["ok"] == true => {
+                    let reste = Duration::from_secs(r["reste_s"].as_u64().unwrap_or(300));
+                    commencer_suivi(&app, texte(&r["sig"]), reste);
+                    show_toast(&app, "Bat Signal", "Signal envoyé !", "sent");
+                }
+                Ok(r) => {
+                    // Déjà lancé il y a moins de 5 min (depuis un autre ordinateur, ou avant un redémarrage).
+                    let reste = Duration::from_secs(r["reste_s"].as_u64().unwrap_or(60).max(1));
+                    shared(&app).inner.lock().unwrap().last_sent = depuis(reste);
+                    refresh_tray(&app);
+                    patience(&app, reste);
+                }
+                Err(e) => {
+                    dlog!("bat_lancer : {e}");
+                    shared(&app).inner.lock().unwrap().last_sent = None;
+                    refresh_tray(&app);
+                    show_toast(&app, "Serveur injoignable", "Le signal n'est pas parti. Vérifie ta connexion internet.", "info");
+                }
+            }
+        });
+        return;
+    }
     drop(g);
 
-    let msg = Msg::Signal { id, name, sig: sig.clone() };
+    let sig = uuid::Uuid::new_v4().to_string();
+    commencer_suivi(app, sig.clone(), cooldown());
+    let msg = Msg::Signal { id, name, sig };
     net::broadcast(&s.sock, &msg);
     show_toast(app, "Bat Signal", "Signal envoyé !", "sent");
-    refresh_tray(app);
 
-    // Renvois (l'UDP peut perdre un paquet), puis mise à jour de l'icône
-    // pendant les 5 minutes de suivi seulement. Ensuite : plus rien ne tourne.
+    // Renvois (l'UDP peut perdre un paquet).
     let app = app.clone();
     std::thread::spawn(move || {
         for wait in [1, 2] {
             std::thread::sleep(Duration::from_secs(wait));
             net::broadcast(&shared(&app).sock, &msg);
         }
-        loop {
-            std::thread::sleep(Duration::from_secs(10));
-            let done = shared(&app).inner.lock().unwrap().remaining().is_none();
-            if done {
-                let s = shared(&app);
-                let mut g = s.inner.lock().unwrap();
-                if g.sig.as_deref() == Some(sig.as_str()) {
-                    g.sig = None;
-                    g.statuses.clear();
-                }
-                drop(g);
-                refresh_tray(&app);
-                break;
-            }
-            refresh_tray(&app);
+    });
+}
+
+/// Instant de lancement tel qu'il reste `reste` avant la fin des 5 minutes.
+fn depuis(reste: Duration) -> Option<Instant> {
+    let passe = cooldown().saturating_sub(reste);
+    Instant::now().checked_sub(passe).or(Some(Instant::now()))
+}
+
+fn texte(v: &Value) -> String {
+    match v {
+        Value::String(x) => x.clone(),
+        Value::Null => String::new(),
+        x => x.to_string(),
+    }
+}
+
+/// Mon signal `sig` est parti : suivi des réponses pendant `reste`, mise à jour
+/// de l'icône toutes les 10 s pendant ce temps seulement. Ensuite : plus rien ne tourne.
+fn commencer_suivi(app: &AppHandle, sig: String, reste: Duration) {
+    {
+        let s = shared(app);
+        let mut g = s.inner.lock().unwrap();
+        if g.sig.as_deref() == Some(sig.as_str()) {
+            return;
         }
+        g.sig = Some(sig.clone());
+        g.last_sent = depuis(reste);
+        g.statuses = g.peers().keys().map(|k| (k.clone(), Status::NoAnswer)).collect();
+    }
+    refresh_tray(app);
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(10));
+        let s = shared(&app);
+        let mut g = s.inner.lock().unwrap();
+        if g.sig.as_deref() != Some(sig.as_str()) {
+            break;
+        }
+        if g.remaining().is_none() {
+            g.sig = None;
+            g.statuses.clear();
+            drop(g);
+            refresh_tray(&app);
+            break;
+        }
+        drop(g);
+        refresh_tray(&app);
     });
 }
 
@@ -195,6 +298,9 @@ fn send_signal(app: &AppHandle) {
 fn handle(app: &AppHandle, msg: Msg, from: SocketAddr) {
     let s = shared(app);
     let mut g = s.inner.lock().unwrap();
+    if g.en_ligne() {
+        return; // mode en ligne : le réseau local est ignoré
+    }
     let (pid, pname) = msg.sender();
     let (pid, pname) = (pid.to_string(), pname.trim().to_string());
     if pid == g.cfg.id || pid.is_empty() {
@@ -214,55 +320,78 @@ fn handle(app: &AppHandle, msg: Msg, from: SocketAddr) {
         }
         Msg::HelloBack { .. } => {}
         Msg::Signal { sig, .. } => {
-            if g.already_seen(format!("s:{sig}")) {
-                return;
-            }
-            let busy = g.incoming.is_some();
-            if !busy {
-                g.incoming = Some(Incoming { sig: sig.clone(), from_name: pname.clone(), addr: from });
-            }
             drop(g);
-            net::send_to(&s.sock, from, &Msg::Received { id: my_id, name: my_name, sig: sig.clone() });
-            if !busy {
-                on_incoming(app, sig, pname);
+            if recevoir_signal(app, sig.clone(), pname, Some(from), cooldown()).is_some() {
+                net::send_to(&s.sock, from, &Msg::Received { id: my_id, name: my_name, sig });
             }
         }
         Msg::Received { sig, .. } => {
-            if g.sig.as_deref() == Some(sig.as_str()) {
-                let st = g.statuses.entry(pid).or_insert(Status::NoAnswer);
-                if *st == Status::NoAnswer {
-                    *st = Status::Seen;
-                }
-                drop(g);
-                refresh_tray(app);
-            }
+            drop(g);
+            noter_reponse(app, &sig, &pid, "recu");
         }
         Msg::Answer { sig, accept, .. } => {
-            if g.sig.as_deref() == Some(sig.as_str()) {
-                g.statuses.insert(pid, if accept { Status::Accepted } else { Status::Refused });
-                drop(g);
-                refresh_tray(app);
-            }
+            drop(g);
+            noter_reponse(app, &sig, &pid, if accept { "accepte" } else { "refuse" });
         }
         Msg::Joined { sig, .. } => {
-            if g.already_seen(format!("j:{sig}:{pid}")) {
-                return;
-            }
-            let mine = g.sig.as_deref() == Some(sig.as_str());
-            if mine {
-                g.statuses.insert(pid, Status::Accepted);
-            }
             drop(g);
-            let line = JOIN_LINES.choose(&mut rand::rng()).unwrap_or(&JOIN_LINES[0]);
-            show_toast(app, "Escouade", &line.replace("{}", &pname), "joined");
-            if mine {
-                refresh_tray(app);
-            }
+            pote_arrive(app, &sig, &pid, &pname);
         }
     }
 }
 
-fn on_incoming(app: &AppHandle, sig: String, from_name: String) {
+/// Un signal arrive. Renvoie Some(premier) s'il est nouveau (premier = pas
+/// d'autre appel en cours : le portail s'ouvre).
+fn recevoir_signal(app: &AppHandle, sig: String, from_name: String, retour: Option<SocketAddr>, reste: Duration) -> Option<bool> {
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    if g.already_seen(format!("s:{sig}")) {
+        return None;
+    }
+    let busy = g.incoming.is_some();
+    if !busy {
+        g.incoming = Some(Incoming { sig: sig.clone(), from_name: from_name.clone(), retour });
+    }
+    drop(g);
+    if !busy {
+        on_incoming(app, sig, from_name, reste);
+    }
+    Some(!busy)
+}
+
+/// Réponse d'un pote (reçu / accepte / refuse) à MON signal.
+fn noter_reponse(app: &AppHandle, sig: &str, pid: &str, etat: &str) {
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    if g.sig.as_deref() != Some(sig) {
+        return;
+    }
+    let st = g.statuses.entry(pid.to_string()).or_insert(Status::NoAnswer);
+    match etat {
+        "accepte" => *st = Status::Accepted,
+        "refuse" => *st = Status::Refused,
+        _ if *st == Status::NoAnswer => *st = Status::Seen,
+        _ => {}
+    }
+    drop(g);
+    refresh_tray(app);
+}
+
+/// « X a rejoint l'escouade » : notif chez tout le monde.
+fn pote_arrive(app: &AppHandle, sig: &str, pid: &str, pname: &str) {
+    {
+        let s = shared(app);
+        let mut g = s.inner.lock().unwrap();
+        if g.already_seen(format!("j:{sig}:{pid}")) {
+            return;
+        }
+    }
+    noter_reponse(app, sig, pid, "accepte");
+    let line = JOIN_LINES.choose(&mut rand::rng()).unwrap_or(&JOIN_LINES[0]);
+    show_toast(app, "Escouade", &line.replace("{}", pname), "joined");
+}
+
+fn on_incoming(app: &AppHandle, sig: String, from_name: String, reste: Duration) {
     let fs = platform::is_fullscreen();
     dlog!("signal reçu de {from_name} (plein écran : {fs})");
     if fs {
@@ -277,7 +406,7 @@ fn on_incoming(app: &AppHandle, sig: String, from_name: String) {
     // Sans réponse au bout de 5 minutes, le signal expire.
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(cooldown());
+        std::thread::sleep(reste);
         let s = shared(&app);
         let mut g = s.inner.lock().unwrap();
         if g.incoming.as_ref().map(|i| i.sig == sig).unwrap_or(false) {
@@ -297,14 +426,161 @@ fn answer(app: &AppHandle, accept: bool) {
     let mut g = s.inner.lock().unwrap();
     let Some(inc) = g.incoming.take() else { return };
     let (id, name) = g.me();
+    let sess = g.session();
     drop(g);
-    let reply = Msg::Answer { id: id.clone(), name: name.clone(), sig: inc.sig.clone(), accept };
-    net::send_to(&s.sock, inc.addr, &reply);
-    net::send_to(&s.sock, inc.addr, &reply);
-    if accept {
-        net::broadcast(&s.sock, &Msg::Joined { id, name, sig: inc.sig });
+    match inc.retour {
+        Some(addr) => {
+            let reply = Msg::Answer { id: id.clone(), name: name.clone(), sig: inc.sig.clone(), accept };
+            net::send_to(&s.sock, addr, &reply);
+            net::send_to(&s.sock, addr, &reply);
+            if accept {
+                net::broadcast(&s.sock, &Msg::Joined { id, name, sig: inc.sig });
+            }
+        }
+        None => {
+            if let Some(sess) = sess {
+                let etat = if accept { "accepte" } else { "refuse" };
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let corps = json!({ "p_pseudo": name, "p_sig": inc.sig, "p_etat": etat });
+                    // Deux essais : la réponse compte (sinon l'expéditeur ne voit rien).
+                    if let Err(e) = sess.appel("bat_repondre", corps.clone()).or_else(|_| {
+                        std::thread::sleep(Duration::from_secs(2));
+                        sess.appel("bat_repondre", corps)
+                    }) {
+                        dlog!("bat_repondre : {e}");
+                        show_toast(&app, "Serveur injoignable", "Ta réponse n'a pas pu être envoyée.", "info");
+                    }
+                });
+            }
+        }
     }
     refresh_tray(app);
+}
+
+// ---------------------------------------------------------------- serveur relais (mode en ligne)
+
+/// (Re)lance la connexion au serveur relais selon les réglages, ou la coupe en mode local.
+fn relancer_relais(app: &AppHandle) {
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    g.connecte = false;
+    g.presents.clear();
+    g.membres.clear();
+    let sess = g.session();
+    drop(g);
+    match sess {
+        Some(sess) => {
+            dlog!("relais : connexion à {} (escouade {}…)", sess.serveur.url, &sess.escouade[..8]);
+            let app = app.clone();
+            relais::demarrer(s.lien.clone(), sess, move |ev| on_relais(&app, ev));
+        }
+        None => {
+            s.lien.couper();
+        }
+    }
+    refresh_tray(app);
+}
+
+/// Événements du serveur relais (appelé depuis le fil de connexion).
+fn on_relais(app: &AppHandle, ev: relais::Evenement) {
+    use relais::Evenement as E;
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    let me = g.cfg.id.clone();
+    match ev {
+        E::Connecte => {
+            g.connecte = true;
+            let (sess, name) = (g.session(), g.cfg.name.clone());
+            drop(g);
+            dlog!("relais : connecté");
+            let Some(sess) = sess else { return };
+            match sess.appel("bat_bonjour", json!({ "p_pseudo": name })) {
+                Ok(etat) => appliquer_etat(app, &etat),
+                Err(e) => dlog!("bat_bonjour : {e}"),
+            }
+            refresh_tray(app);
+        }
+        E::Deconnecte => {
+            g.connecte = false;
+            g.presents.clear();
+            dlog!("relais : déconnecté, nouvel essai bientôt");
+        }
+        E::Membre(m) => {
+            if m.id != me {
+                g.membres.insert(m.id, m.pseudo);
+            }
+        }
+        E::Depart { id } => {
+            g.membres.remove(&id);
+            g.statuses.remove(&id);
+        }
+        E::Presents(ids) => g.presents = ids.into_iter().collect(),
+        E::PresenceDiff { arrivees, departs } => {
+            for id in departs {
+                g.presents.remove(&id);
+            }
+            g.presents.extend(arrivees);
+        }
+        E::Signal { sig, de, pseudo, reste_s } => {
+            if de == me {
+                return;
+            }
+            g.membres.insert(de, pseudo.clone());
+            let (sess, name) = (g.session(), g.cfg.name.clone());
+            drop(g);
+            if recevoir_signal(app, sig.clone(), pseudo, None, Duration::from_secs(reste_s.max(1))).is_some() {
+                // Accusé de réception : l'expéditeur voit « a vu le signal ».
+                if let Some(sess) = sess {
+                    let _ = sess.appel("bat_repondre", json!({ "p_pseudo": name, "p_sig": sig, "p_etat": "recu" }));
+                }
+            }
+        }
+        E::Reponse { sig, pour, id, pseudo, etat } => {
+            if id == me {
+                return;
+            }
+            g.membres.insert(id.clone(), pseudo.clone());
+            drop(g);
+            if pour == me {
+                noter_reponse(app, &sig, &id, &etat);
+            }
+            if etat == "accepte" {
+                pote_arrive(app, &sig, &id, &pseudo);
+            }
+        }
+    }
+}
+
+/// État renvoyé par bat_bonjour : liste commune, appel en attente, mon signal en cours.
+fn appliquer_etat(app: &AppHandle, etat: &Value) {
+    let membres: Vec<relais::Membre> = serde_json::from_value(etat["membres"].clone()).unwrap_or_default();
+    {
+        let s = shared(app);
+        let mut g = s.inner.lock().unwrap();
+        g.membres = membres.into_iter().map(|m| (m.id, m.pseudo)).collect();
+    }
+    let mon = &etat["mon_signal"];
+    if mon.is_object() {
+        let reste = Duration::from_secs(mon["reste_s"].as_u64().unwrap_or(0).max(1));
+        commencer_suivi(app, texte(&mon["sig"]), reste);
+        let sig = texte(&mon["sig"]);
+        for r in mon["reponses"].as_array().into_iter().flatten() {
+            noter_reponse(app, &sig, &texte(&r["id"]), &texte(&r["etat"]));
+        }
+    }
+    let appel = &etat["appel"];
+    if appel.is_object() {
+        on_relais(
+            app,
+            relais::Evenement::Signal {
+                sig: texte(&appel["sig"]),
+                de: texte(&appel["de"]),
+                pseudo: texte(&appel["pseudo"]),
+                reste_s: appel["reste_s"].as_u64().unwrap_or(1),
+            },
+        );
+    }
 }
 
 fn start_listeners(app: &AppHandle) {
@@ -429,7 +705,7 @@ fn open_settings(app: &AppHandle, welcome: bool) {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .inner_size(470.0, 500.0)
+        .inner_size(470.0, if relais::serveur().is_some() { 600.0 } else { 500.0 })
         .resizable(false)
         .center()
         .focused(true)
@@ -478,6 +754,8 @@ struct PanelPeer {
     name: String,
     /// accepted | refused | seen | none | idle
     status: &'static str,
+    /// Mode en ligne : connecté en ce moment ? (None en réseau local)
+    online: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -489,6 +767,8 @@ struct PanelView {
     incoming: Option<String>,
     peers: Vec<PanelPeer>,
     autostart: bool,
+    /// local | en_ligne | injoignable
+    mode: &'static str,
 }
 
 const PANEL_W: f64 = 360.0;
@@ -503,21 +783,24 @@ fn panel_view(app: &AppHandle) -> PanelView {
     let s = shared(app);
     let g = s.inner.lock().unwrap();
     let rem = g.remaining();
+    let en_ligne = g.en_ligne();
+    let online = |id: &String| en_ligne.then(|| g.connecte && g.presents.contains(id));
     let mut peers: Vec<PanelPeer> = if g.sig.is_some() {
         g.statuses
             .iter()
             .map(|(id, st)| PanelPeer {
-                name: g.cfg.peers.get(id).cloned().unwrap_or_else(|| "?".into()),
+                name: g.peers().get(id).cloned().unwrap_or_else(|| "?".into()),
                 status: match st {
                     Status::Accepted => "accepted",
                     Status::Refused => "refused",
                     Status::Seen => "seen",
                     Status::NoAnswer => "none",
                 },
+                online: online(id),
             })
             .collect()
     } else {
-        g.cfg.peers.values().map(|n| PanelPeer { name: n.clone(), status: "idle" }).collect()
+        g.peers().iter().map(|(id, n)| PanelPeer { name: n.clone(), status: "idle", online: online(id) }).collect()
     };
     peers.sort_by_key(|p| p.name.to_lowercase());
     PanelView {
@@ -528,6 +811,11 @@ fn panel_view(app: &AppHandle) -> PanelView {
         incoming: g.incoming.as_ref().map(|i| i.from_name.clone()),
         peers,
         autostart,
+        mode: match (en_ligne, g.connecte) {
+            (false, _) => "local",
+            (true, true) => "en_ligne",
+            (true, false) => "injoignable",
+        },
     }
 }
 
@@ -618,8 +906,8 @@ fn refresh_tray(app: &AppHandle) {
     if cfg!(debug_assertions) {
         let s = shared(app);
         let g = s.inner.lock().unwrap();
-        let st: Vec<String> = g.statuses.iter().map(|(id, st)| format!("{}={}", g.cfg.peers.get(id).cloned().unwrap_or_default(), match st { Status::Accepted => "accepté", Status::Refused => "refusé", Status::Seen => "a vu", Status::NoAnswer => "rien" })).collect();
-        dlog!("icône : {tip} | {}", st.join(", "));
+        let st: Vec<String> = g.statuses.iter().map(|(id, st)| format!("{}={}", g.peers().get(id).cloned().unwrap_or_default(), match st { Status::Accepted => "accepté", Status::Refused => "refusé", Status::Seen => "a vu", Status::NoAnswer => "rien" })).collect();
+        dlog!("icône : {tip} | {} | en ligne : {}", st.join(", "), g.presents.len());
     }
     #[cfg(target_os = "macos")]
     let _ = tray.set_icon_templated(Some(tray_icon(ready)));
@@ -707,15 +995,33 @@ struct SettingsView {
     name: String,
     peers: Vec<String>,
     port: u16,
+    /// Code d'escouade saisi (vide = réseau local).
+    escouade: String,
+    /// Un serveur relais est intégré à cette version de l'app.
+    serveur: bool,
+    /// local | en_ligne | injoignable
+    mode: &'static str,
 }
 
 #[tauri::command]
 fn get_settings(app: AppHandle) -> SettingsView {
     let s = shared(&app);
     let g = s.inner.lock().unwrap();
-    let mut peers: Vec<String> = g.cfg.peers.values().cloned().collect();
+    let mut peers: Vec<String> = g.peers().values().cloned().collect();
     peers.sort_by_key(|p| p.to_lowercase());
-    SettingsView { name: g.cfg.name.clone(), peers, port: net::PORT }
+    let en_ligne = g.en_ligne();
+    SettingsView {
+        name: g.cfg.name.clone(),
+        peers,
+        port: net::PORT,
+        escouade: g.cfg.escouade.clone(),
+        serveur: relais::serveur().is_some(),
+        mode: match (en_ligne, g.connecte) {
+            (false, _) => "local",
+            (true, true) => "en_ligne",
+            (true, false) => "injoignable",
+        },
+    }
 }
 
 #[tauri::command]
@@ -729,9 +1035,57 @@ fn save_name(app: AppHandle, name: String) -> Result<(), String> {
     g.cfg.name = name;
     g.save();
     let (id, name) = g.me();
+    let sess = g.session();
     drop(g);
-    net::broadcast(&s.sock, &Msg::Hello { id, name });
+    match sess {
+        // En ligne : le nouveau pseudo est envoyé à l'escouade.
+        Some(sess) => {
+            std::thread::spawn(move || {
+                let _ = sess.appel("bat_bonjour", json!({ "p_pseudo": name }));
+            });
+        }
+        None => net::broadcast(&s.sock, &Msg::Hello { id, name }),
+    }
     refresh_tray(&app);
+    Ok(())
+}
+
+/// Nouveau code d'escouade (vide = revenir au réseau local).
+#[tauri::command]
+fn save_escouade(app: AppHandle, code: String) -> Result<(), String> {
+    let code: String = code.trim().chars().take(40).collect();
+    if !code.is_empty() && relais::normaliser(&code).len() < 4 {
+        return Err("Le code doit faire au moins 4 lettres ou chiffres".into());
+    }
+    if !code.is_empty() && relais::serveur().is_none() {
+        return Err("Cette version de l'app n'a pas de serveur en ligne".into());
+    }
+    let s = shared(&app);
+    let mut g = s.inner.lock().unwrap();
+    if relais::normaliser(&g.cfg.escouade) == relais::normaliser(&code) {
+        g.cfg.escouade = code;
+        g.save();
+        return Ok(());
+    }
+    let ancienne = g.session();
+    g.cfg.escouade = code;
+    g.save();
+    // Un signal en cours appartient à l'ancienne escouade.
+    g.sig = None;
+    g.statuses.clear();
+    g.last_sent = None;
+    let local = !g.en_ligne();
+    let (id, name) = g.me();
+    drop(g);
+    if let Some(old) = ancienne {
+        std::thread::spawn(move || {
+            let _ = old.appel("bat_quitter", json!({}));
+        });
+    }
+    relancer_relais(&app);
+    if local {
+        net::broadcast(&s.sock, &Msg::Hello { id, name });
+    }
     Ok(())
 }
 
@@ -739,6 +1093,9 @@ fn save_name(app: AppHandle, name: String) -> Result<(), String> {
 fn forget_peers(app: AppHandle) {
     let s = shared(&app);
     let mut g = s.inner.lock().unwrap();
+    if g.en_ligne() {
+        return; // en ligne, la liste commune est gérée par le serveur
+    }
     g.cfg.peers.clear();
     g.save();
     let (id, name) = g.me();
@@ -782,6 +1139,7 @@ fn main() {
             resize_panel,
             get_settings,
             save_name,
+            save_escouade,
             forget_peers
         ])
         .setup(move |app| {
@@ -801,6 +1159,12 @@ fn main() {
             if cfg.name.trim().is_empty() {
                 cfg.name = default_name();
             }
+            // Test seulement : BATSIGNAL_ESCOUADE=<code> rejoint une escouade au lancement.
+            if cfg!(debug_assertions) {
+                if let Ok(c) = std::env::var("BATSIGNAL_ESCOUADE") {
+                    cfg.escouade = c;
+                }
+            }
             let listen = net::bind().map_err(|e| format!("port UDP {} indisponible : {e}", net::PORT))?;
             let sock = net::bind_sender()?;
             let inner = Inner {
@@ -812,9 +1176,12 @@ fn main() {
                 incoming: None,
                 seen: VecDeque::new(),
                 toast_seq: 0,
+                membres: BTreeMap::new(),
+                presents: BTreeSet::new(),
+                connecte: false,
             };
             inner.save();
-            app.manage(Shared { inner: Mutex::new(inner), sock, listen });
+            app.manage(Shared { inner: Mutex::new(inner), sock, listen, lien: Arc::new(relais::Lien::default()) });
 
             let (ready, tip) = tray_state(&handle);
             let tray = TrayIconBuilder::with_id("main");
@@ -843,8 +1210,15 @@ fn main() {
             start_listeners(&handle);
             {
                 let s = shared(&handle);
-                let (id, name) = s.inner.lock().unwrap().me();
-                net::broadcast(&s.sock, &Msg::Hello { id, name });
+                let g = s.inner.lock().unwrap();
+                let (id, name) = g.me();
+                let en_ligne = g.en_ligne();
+                drop(g);
+                if en_ligne {
+                    relancer_relais(&handle);
+                } else {
+                    net::broadcast(&s.sock, &Msg::Hello { id, name });
+                }
             }
 
             // Test seulement : BATSIGNAL_OPEN_PANEL=1 ouvre le panneau de l'icône au lancement

@@ -4,6 +4,12 @@ on:
   push:
   workflow_dispatch:
 
+# Serveur relais intégré à l'app : secrets du dépôt s'ils existent,
+# sinon app/src-tauri/relais.json.
+env:
+  BATSIGNAL_SUPABASE_URL: ${{ secrets.BATSIGNAL_SUPABASE_URL }}
+  BATSIGNAL_SUPABASE_KEY: ${{ secrets.BATSIGNAL_SUPABASE_KEY }}
+
 jobs:
   windows:
     name: Windows (.exe)
