@@ -1,7 +1,13 @@
 name: Construire l'app
 
+# Les vidéos du portail ne sont pas dans le code : elles vivent sur la branche
+# « videos-portail ». Chaque job n'en récupère que le format utile à sa plateforme
+# (WebM VP9 alpha pour Windows, HEVC alpha .mov pour Mac) et les copie dans app/ui/video
+# avant la compilation, qui les intègre à l'app.
+
 on:
   push:
+    branches-ignore: [videos-portail]
   workflow_dispatch:
 
 # Serveur relais intégré à l'app : secrets du dépôt s'ils existent,
@@ -17,8 +23,26 @@ jobs:
     defaults:
       run:
         working-directory: app
+        shell: bash
     steps:
       - uses: actions/checkout@v5
+      - name: Récupérer les vidéos du portail (WebM)
+        uses: actions/checkout@v5
+        with:
+          ref: videos-portail
+          path: videos
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            portail_e3_reperes.json
+            *.webm
+      - name: Copier et vérifier les vidéos
+        run: |
+          cp ../videos/portail_e3_reperes.json ../videos/*.webm ui/video/
+          for s in 1_intro 2_attente_boucle 3_accepte 4_refuse 5_timeout; do
+            f="ui/video/portail_e3_${s}_transparent.webm"
+            test -s "$f" || { echo "::error::vidéo manquante : $f"; exit 1; }
+          done
+          ls -l ui/video
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -28,37 +52,83 @@ jobs:
           workspaces: app/src-tauri -> target
       - run: npm ci
       - run: npx tauri build --bundles nsis
-      - name: Préparer les fichiers
-        shell: pwsh
+      - name: Vérifier que les vidéos sont dans l'exe
         run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/
-          Copy-Item src-tauri/target/release/batsignal.exe "out/Bat Signal LoL (portable).exe"
+          exe=src-tauri/target/release/batsignal.exe
+          ls -l "$exe" src-tauri/target/release/bundle/nsis/
+          for s in 1_intro 2_attente_boucle 3_accepte 4_refuse 5_timeout; do
+            grep -q -a "portail_e3_${s}_transparent.webm" "$exe" || { echo "::error::$s absente de l'exe"; exit 1; }
+          done
+          size=$(stat -c %s "$exe")
+          [ "$size" -gt 40000000 ] || { echo "::error::exe trop petit ($size octets) : vidéos absentes ?"; exit 1; }
+          echo "Vidéos présentes, exe de $((size/1000000)) Mo"
+      - name: Préparer les fichiers
+        run: |
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*.exe out/
+          cp src-tauri/target/release/batsignal.exe "out/Bat Signal LoL (portable).exe"
       - uses: actions/upload-artifact@v5
         with:
           name: BatSignalLoL-Windows
           path: app/out/*.exe
 
   mac:
-    name: Mac (.dmg)
+    # Un .dmg par type de Mac : une app « universelle » contiendrait deux fois les vidéos.
+    name: Mac (.dmg ${{ matrix.nom }})
     runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            nom: Apple Silicon
+            fichier: AppleSilicon
+          - target: x86_64-apple-darwin
+            nom: Intel
+            fichier: Intel
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@v5
+      - name: Récupérer les vidéos du portail (HEVC alpha)
+        uses: actions/checkout@v5
+        with:
+          ref: videos-portail
+          path: videos
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            portail_e3_reperes.json
+            *.mov
+      - name: Copier et vérifier les vidéos
+        run: |
+          cp ../videos/portail_e3_reperes.json ../videos/*.mov ui/video/
+          for s in 1_intro 2_attente_boucle 3_accepte 4_refuse 5_timeout; do
+            f="ui/video/portail_e3_${s}_transparent.mov"
+            test -s "$f" || { echo "::error::vidéo manquante : $f"; exit 1; }
+          done
+          ls -l ui/video
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri -> target
+          key: ${{ matrix.target }}
       - run: npm ci
-      - run: npx tauri build --target universal-apple-darwin --bundles dmg
+      - run: npx tauri build --target ${{ matrix.target }} --bundles dmg
+      - name: Vérifier que les vidéos sont dans l'app
+        run: |
+          bin="src-tauri/target/${{ matrix.target }}/release/batsignal"
+          for s in 1_intro 2_attente_boucle 3_accepte 4_refuse 5_timeout; do
+            grep -q -a "portail_e3_${s}_transparent.mov" "$bin" || { echo "::error::$s absente de l'app"; exit 1; }
+          done
+          ls -l "$bin" src-tauri/target/${{ matrix.target }}/release/bundle/dmg/
+          mkdir -p out
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg "out/Bat Signal LoL (Mac ${{ matrix.fichier }}).dmg"
       - uses: actions/upload-artifact@v5
         with:
-          name: BatSignalLoL-Mac
-          path: app/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          name: BatSignalLoL-Mac-${{ matrix.fichier }}
+          path: app/out/*.dmg
