@@ -1,8 +1,32 @@
 //! Ce qui dépend du système : détection du plein écran et petit son.
 
+use tauri::AppHandle;
+
 /// Vrai si l'utilisateur est en plein écran (jeu, film, présentation).
 #[cfg(target_os = "macos")]
-pub fn is_fullscreen() -> bool {
+pub fn is_fullscreen(app: &AppHandle) -> bool {
+    mode_plein_ecran(app) || fenetre_couvre_ecran()
+}
+
+/// Mode plein écran de macOS (bouton vert). Sur un MacBook à encoche, la fenêtre
+/// s'arrête sous l'encoche et ne couvre donc pas tout l'écran : sa taille ne suffit
+/// pas, on demande au système. À lire depuis le fil principal.
+#[cfg(target_os = "macos")]
+fn mode_plein_ecran(app: &AppHandle) -> bool {
+    use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions as Options};
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = app.run_on_main_thread(move || {
+        let oui = objc2::MainThreadMarker::new().is_some_and(|mtm| {
+            NSApplication::sharedApplication(mtm).currentSystemPresentationOptions().contains(Options::FullScreen)
+        });
+        let _ = tx.send(oui);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false)
+}
+
+/// Fenêtre de devant exactement de la taille de l'écran (jeux « sans bordure »).
+#[cfg(target_os = "macos")]
+fn fenetre_couvre_ecran() -> bool {
     use core_foundation::base::{CFType, TCFType};
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::number::CFNumber;
@@ -72,7 +96,7 @@ pub fn is_fullscreen() -> bool {
 }
 
 #[cfg(windows)]
-pub fn is_fullscreen() -> bool {
+pub fn is_fullscreen(_app: &AppHandle) -> bool {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -82,10 +106,20 @@ pub fn is_fullscreen() -> bool {
         QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowRect,
+        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsZoomed,
+        GWL_STYLE, WS_CAPTION,
     };
 
     unsafe {
+        let hwnd = GetForegroundWindow();
+        // Notre propre portail couvre tout l'écran : ce n'est pas un jeu.
+        let mut pid = 0;
+        if !hwnd.is_null() {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid == std::process::id() {
+            return false;
+        }
         // 1) Ce que Windows lui-même considère comme « ne pas déranger ».
         let mut state = 0;
         if SHQueryUserNotificationState(&mut state) == 0
@@ -97,7 +131,6 @@ pub fn is_fullscreen() -> bool {
         }
         // 2) Fenêtre au premier plan qui couvre tout son écran
         //    (LoL en « fenêtré sans bordure », vidéo plein écran…).
-        let hwnd = GetForegroundWindow();
         if hwnd.is_null() {
             return false;
         }
@@ -106,6 +139,11 @@ pub fn is_fullscreen() -> bool {
         let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
         if class == "Progman" || class == "WorkerW" || class == "Shell_TrayWnd" {
             return false; // bureau ou barre des tâches
+        }
+        // Fenêtre simplement agrandie (barre des tâches masquée) : elle garde sa barre
+        // de titre, contrairement à un vrai plein écran.
+        if IsZoomed(hwnd) != 0 && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+            return false;
         }
         let mut r: RECT = std::mem::zeroed();
         if GetWindowRect(hwnd, &mut r) == 0 {
@@ -123,7 +161,7 @@ pub fn is_fullscreen() -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn is_fullscreen() -> bool {
+pub fn is_fullscreen(_app: &AppHandle) -> bool {
     false
 }
 

@@ -131,21 +131,23 @@ const label = p => {
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const long = s => s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`;
 
-let last = null, lastH = 0, shown = false;
+// N'écrit que ce qui a changé : tout réécrire chaque seconde perdait les clics tombés
+// au mauvais moment (Accepter / Refuser) et relançait les animations.
+const html = (id, h) => { const e = $(id); if (e._h !== h) { e._h = h; e.innerHTML = h; } };
+let lastH = 0, shown = false;
 function render(v) {
-  last = v;
   const waiting = !v.ready;
   $("emb").classList.toggle("wait", waiting);
-  $("emb-i").innerHTML = waiting ? IC.wait : IC.signal;
+  html("emb-i", waiting ? IC.wait : IC.signal);
   $("state").textContent = waiting ? "Signal lancé" : "Prêt à lancer";
-  $("lead").innerHTML = waiting
+  html("lead", waiting
     ? `Tu pourras relancer le signal dans <b>${long(v.remaining)}</b>. Les réponses de l'escouade s'affichent ici.`
-    : "Un clic et tout l'escouade reçoit l'appel pour rejoindre la Faille.";
+    : "Un clic et toute l'escouade reçoit l'appel pour rejoindre la Faille.");
 
-  $("inc").innerHTML = v.incoming
+  html("inc", v.incoming
     ? `<div class="incoming"><div class="kicker">◆ Appel entrant ◆</div><div class="who">${esc(v.incoming)} t'appelle sur la Faille !</div>
        <div class="duo"><button class="btn primary" data-act="accept">Accepter</button><button class="btn danger" data-act="refuse">Refuser</button></div></div>`
-    : "";
+    : "");
 
   const b = $("send");
   b.disabled = waiting;
@@ -159,16 +161,16 @@ function render(v) {
     : v.mode === "en_ligne" && v.peers.length ? `${on} en ligne sur ${v.peers.length}`
     : v.peers.length ? `${v.peers.length} invocateur${v.peers.length > 1 ? "s" : ""}` : "";
   if (!v.peers.length) {
-    $("squad").innerHTML = v.mode === "local"
+    html("squad", v.mode === "local"
       ? `<div class="empty">Aucun pote trouvé pour l'instant. Ils apparaîtront ici dès qu'ils lanceront l'app sur le même réseau.</div>`
-      : `<div class="empty">Personne d'autre dans l'escouade pour l'instant. Donne le code d'escouade à tes potes (Réglages).</div>`;
+      : `<div class="empty">Personne d'autre dans l'escouade pour l'instant. Donne le code d'escouade à tes potes (Réglages).</div>`);
   } else {
-    $("squad").innerHTML = "<ul>" + v.peers.map(p => {
+    html("squad", "<ul>" + v.peers.map(p => {
       const [ic, txt] = label(p);
       return `<li class="st-${p.status}${p.online === true ? " on" : p.online === false ? " off" : ""}"><span class="av">${esc([...p.name][0] || "?").toUpperCase()}</span><span class="nm">${esc(p.name)}</span><span class="pill">${ic ? `<span class="dm">${svg(ic)}</span>` : ""}${txt}</span></li>`;
-    }).join("") + "</ul>" + (v.peers.some(p => p.status === "refused") ? '<div class="note">Les refus ne sont visibles que par toi.</div>' : "");
+    }).join("") + "</ul>" + (v.peers.some(p => p.status === "refused") ? '<div class="note">Les refus ne sont visibles que par toi.</div>' : ""));
   }
-  $("me").innerHTML = `${svg("pen")}<span>Pseudo : <b>${esc(v.name)}</b></span>`;
+  html("me", `${svg("pen")}<span>Pseudo : <b>${esc(v.name)}</b></span>`);
   $("auto").classList.toggle("on", v.autostart);
 
   // La fenêtre épouse la hauteur du contenu.

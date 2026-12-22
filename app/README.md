@@ -58,6 +58,8 @@ Fichier de réglages :
 - Mac : `~/Library/Application Support/fr.batsignal.lol/config.json`
 - Windows : `%APPDATA%\fr.batsignal.lol\config.json`
 
+**En cas de portail qui ne s'affiche pas** : `journal.txt`, dans le même dossier, note chaque étape (appel reçu, plein écran ou non, fenêtre créée, vidéo illisible ou figée). Il reste sur l'ordinateur.
+
 ## Développer
 
 ```bash

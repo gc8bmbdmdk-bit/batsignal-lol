@@ -9,9 +9,9 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::net::TcpStream;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
@@ -141,9 +141,44 @@ pub enum Evenement {
     Signal { sig: String, de: String, pseudo: String, reste_s: u64 },
     Reponse { sig: String, pour: String, id: String, pseudo: String, etat: String },
     /// Potes connectés en ce moment (liste complète).
-    Presents(Vec<String>),
+    Presents(Presence),
     /// Arrivées / départs depuis la liste précédente.
-    PresenceDiff { arrivees: Vec<String>, departs: Vec<String> },
+    PresenceDiff { arrivees: Presence, departs: Presence },
+}
+
+/// Potes connectés : id → connexions ouvertes. Après une coupure, l'ancienne
+/// connexion d'un pote ne disparaît du serveur qu'après son retour : il faut
+/// compter par connexion, sinon ce départ tardif l'affichait « hors ligne ».
+#[derive(Debug, Clone, Default)]
+pub struct Presence(BTreeMap<String, BTreeSet<String>>);
+
+impl Presence {
+    fn lire(v: &Value) -> Self {
+        let refs = |m: &Value| m["metas"].as_array().into_iter().flatten().map(|x| s(x, "phx_ref")).collect();
+        Presence(v.as_object().into_iter().flatten().map(|(id, m)| (id.clone(), refs(m))).collect())
+    }
+    pub fn appliquer(&mut self, arrivees: Presence, departs: Presence) {
+        for (id, refs) in arrivees.0 {
+            self.0.entry(id).or_default().extend(refs);
+        }
+        for (id, refs) in departs.0 {
+            if let Some(ouvertes) = self.0.get_mut(&id) {
+                ouvertes.retain(|r| !refs.contains(r));
+                if ouvertes.is_empty() {
+                    self.0.remove(&id);
+                }
+            }
+        }
+    }
+    pub fn en_ligne(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+    pub fn nombre(&self) -> usize {
+        self.0.len()
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -152,10 +187,6 @@ fn s(v: &Value, k: &str) -> String {
         Value::Null => String::new(),
         x => x.to_string(),
     }
-}
-
-fn cles(v: &Value) -> Vec<String> {
-    v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default()
 }
 
 fn lire(texte: &str, topic: &str) -> Option<Evenement> {
@@ -186,8 +217,8 @@ fn lire(texte: &str, topic: &str) -> Option<Evenement> {
                 _ => None,
             }
         }
-        "presence_state" => Some(Evenement::Presents(cles(p))),
-        "presence_diff" => Some(Evenement::PresenceDiff { arrivees: cles(&p["joins"]), departs: cles(&p["leaves"]) }),
+        "presence_state" => Some(Evenement::Presents(Presence::lire(p))),
+        "presence_diff" => Some(Evenement::PresenceDiff { arrivees: Presence::lire(&p["joins"]), departs: Presence::lire(&p["leaves"]) }),
         _ => None,
     }
 }
@@ -198,25 +229,39 @@ fn lire(texte: &str, topic: &str) -> Option<Evenement> {
 /// d'escouade, passage en mode réseau local).
 #[derive(Default)]
 pub struct Lien {
-    generation: AtomicU64,
+    generation: Mutex<u64>,
+    /// Réveille le fil s'il attend avant un nouvel essai.
+    reveil: Condvar,
     flux: Mutex<Option<TcpStream>>,
 }
 
 impl Lien {
     /// Arrête le fil en cours (il s'arrête au plus tard à sa prochaine lecture).
     pub fn couper(&self) -> u64 {
-        let g = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let g = {
+            let mut g = self.generation.lock().unwrap();
+            *g += 1;
+            *g
+        };
+        self.reveil.notify_all();
         if let Some(t) = self.flux.lock().unwrap().take() {
             let _ = t.shutdown(std::net::Shutdown::Both);
         }
         g
     }
     fn actif(&self, g: u64) -> bool {
-        self.generation.load(Ordering::SeqCst) == g
+        *self.generation.lock().unwrap() == g
+    }
+    /// Dort `d`, sans aucun réveil entre-temps, sauf si le lien est coupé.
+    fn attendre(&self, g: u64, d: Duration) {
+        let verrou = self.generation.lock().unwrap();
+        let _ = self.reveil.wait_timeout_while(verrou, d, |actuelle| *actuelle == g);
     }
 }
 
 const BATTEMENT: Duration = Duration::from_secs(25);
+/// Délai maximal pour se connecter, et pour envoyer un message.
+const DELAI_RESEAU: Duration = Duration::from_secs(10);
 
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -257,23 +302,37 @@ where
             if debut.elapsed() > Duration::from_secs(120) {
                 attente = 2;
             }
-            // Attente découpée pour s'arrêter vite si on coupe le lien.
-            let fin = Instant::now() + Duration::from_secs(attente);
-            while lien.actif(g) && Instant::now() < fin {
-                std::thread::sleep(Duration::from_millis(500));
-            }
+            lien.attendre(g, Duration::from_secs(attente));
             attente = (attente * 2).min(60);
         }
     });
 }
 
+/// Ouvre la connexion avec des délais à chaque étape. Sans eux, un réseau coupé
+/// pendant l'ouverture bloquait le fil pour toujours : l'app ne recevait plus rien.
+fn ouvrir(adresse: &str) -> Result<Ws, String> {
+    let uri: tungstenite::http::Uri = adresse.parse().map_err(|_| "adresse invalide".to_string())?;
+    let hote = uri.host().ok_or("adresse invalide")?;
+    let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("ws") { 80 } else { 443 });
+    let mut erreur = "nom introuvable".to_string();
+    for a in (hote, port).to_socket_addrs().map_err(|e| e.to_string())? {
+        match TcpStream::connect_timeout(&a, DELAI_RESEAU) {
+            Ok(t) => {
+                let _ = t.set_nodelay(true);
+                t.set_read_timeout(Some(DELAI_RESEAU)).map_err(|e| e.to_string())?;
+                t.set_write_timeout(Some(DELAI_RESEAU)).map_err(|e| e.to_string())?;
+                return tungstenite::client_tls(adresse, t).map(|(ws, _)| ws).map_err(|e| e.to_string());
+            }
+            Err(e) => erreur = e.to_string(),
+        }
+    }
+    Err(erreur)
+}
+
 fn une_connexion<F: Fn(Evenement)>(lien: &Lien, g: u64, session: &Session, quand: &F) -> Result<(), String> {
     tls();
-    let (mut ws, _) = tungstenite::connect(session.serveur.adresse_ws()).map_err(|e| format!("connexion : {e}"))?;
-    if let Some(t) = tcp(&ws) {
-        *lien.flux.lock().unwrap() = t.try_clone().ok();
-        let _ = t.set_read_timeout(Some(BATTEMENT));
-    }
+    let mut ws = ouvrir(&session.serveur.adresse_ws()).map_err(|e| format!("connexion : {e}"))?;
+    *lien.flux.lock().unwrap() = tcp(&ws).and_then(|t| t.try_clone().ok());
     if !lien.actif(g) {
         return Ok(());
     }
@@ -375,6 +434,65 @@ mod tests {
             e => panic!("{e:?}"),
         }
         assert!(lire(t, "realtime:bat:autre").is_none());
+    }
+
+    #[test]
+    fn presence_apres_une_coupure() {
+        let p = |r: &str| Presence::lire(&json!({ "lux": { "metas": [{ "phx_ref": r }] } }));
+        let mut presents = p("a");
+        // Lux revient (connexion b) avant que le serveur n'oublie l'ancienne (a).
+        presents.appliquer(p("b"), Presence::default());
+        presents.appliquer(Presence::default(), p("a"));
+        assert!(presents.en_ligne("lux"));
+        presents.appliquer(Presence::default(), p("b"));
+        assert!(!presents.en_ligne("lux"));
+    }
+
+    #[test]
+    fn connexion_muette_abandonnee() {
+        // Un serveur qui accepte mais ne répond jamais ne doit pas bloquer le fil.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let debut = Instant::now();
+        assert!(ouvrir(&format!("ws://{}/", l.local_addr().unwrap())).is_err());
+        assert!(debut.elapsed() < DELAI_RESEAU + Duration::from_secs(5));
+    }
+
+    /// Contre le vrai serveur (réseau nécessaire) : `cargo test -- --ignored`.
+    /// Escouade au hasard, aucune écriture dans la base.
+    #[test]
+    #[ignore]
+    fn vrai_serveur() {
+        let serveur = serveur().expect("relais.json");
+        assert!(serveur.rpc("bat_ping", json!({})).unwrap().to_string().contains("pong"));
+        let session = Session { serveur, escouade: empreinte(&uuid::Uuid::new_v4().to_string()), id: uuid::Uuid::new_v4().to_string() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lien = Arc::new(Lien::default());
+        let moi = session.id.clone();
+        demarrer(lien.clone(), session, move |e| drop(tx.send(e)));
+        let limite = Duration::from_secs(20);
+        assert!(matches!(rx.recv_timeout(limite).unwrap(), Evenement::Connecte));
+        // Notre propre présence revient : le format lu est bien celui du serveur.
+        let mut presents = Presence::default();
+        while !presents.en_ligne(&moi) {
+            match rx.recv_timeout(limite).expect("présence jamais reçue") {
+                Evenement::Presents(p) => presents = p,
+                Evenement::PresenceDiff { arrivees, departs } => presents.appliquer(arrivees, departs),
+                e => panic!("{e:?}"),
+            }
+        }
+        lien.couper();
+    }
+
+    #[test]
+    fn couper_reveille_le_fil() {
+        let lien = Arc::new(Lien::default());
+        let g = lien.couper();
+        let (l2, debut) = (lien.clone(), Instant::now());
+        let t = std::thread::spawn(move || l2.attendre(g, Duration::from_secs(30)));
+        std::thread::sleep(Duration::from_millis(100));
+        lien.couper();
+        t.join().unwrap();
+        assert!(debut.elapsed() < Duration::from_secs(5));
     }
 }
 
