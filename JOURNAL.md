@@ -94,3 +94,13 @@
 - Tester en vrai avec 2 PC (Windows : autoriser l'app dans le pare-feu au premier lancement, réseau « privé ») : panneau de l'icône, portail, notifications.
 - Choisir le vrai son de réception.
 - Mises à jour automatiques.
+
+## 22 décembre 2026
+
+### Vérification complète de l'app (version 0.2.2)
+- **Windows** : les fenêtres ouvertes par un clic (icône, notification, panneau) étaient créées depuis le fil principal, ce qui peut bloquer l'app (limite connue de WebView2). Tout passe maintenant par un autre fil. Une fenêtre agrandie ou notre propre portail ne sont plus pris pour un jeu en plein écran.
+- **Mac** : plein écran demandé au système, car la taille de la fenêtre ne suffit pas sur un MacBook à encoche. L'anti-spam et l'expiration des appels tiennent compte de la veille.
+- **Portail** : si une vidéo manque ou se fige, l'appel et les boutons s'affichent quand même, et le portail se ferme toujours. Étapes notées dans `journal.txt`. Après une minute sans geste, la boucle se met en pause sur une image de repos.
+- **Serveur relais** : délais à la connexion (un réseau coupé au mauvais moment bloquait la réception), un pote qui se reconnecte n'est plus affiché hors ligne, plus de réveils inutiles sans réseau.
+- **Appels et anti-spam** : un 2e appel reçu pendant le premier n'est plus perdu, et l'anti-spam local tient après un redémarrage de l'app.
+- **Panneau** : les clics sur Accepter / Refuser ne se perdent plus.

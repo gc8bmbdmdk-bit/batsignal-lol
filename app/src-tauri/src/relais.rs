@@ -457,6 +457,32 @@ mod tests {
         assert!(debut.elapsed() < DELAI_RESEAU + Duration::from_secs(5));
     }
 
+    /// Contre le vrai serveur (réseau nécessaire) : `cargo test -- --ignored`.
+    /// Escouade au hasard, aucune écriture dans la base.
+    #[test]
+    #[ignore]
+    fn vrai_serveur() {
+        let serveur = serveur().expect("relais.json");
+        assert!(serveur.rpc("bat_ping", json!({})).unwrap().to_string().contains("pong"));
+        let session = Session { serveur, escouade: empreinte(&uuid::Uuid::new_v4().to_string()), id: uuid::Uuid::new_v4().to_string() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lien = Arc::new(Lien::default());
+        let moi = session.id.clone();
+        demarrer(lien.clone(), session, move |e| drop(tx.send(e)));
+        let limite = Duration::from_secs(20);
+        assert!(matches!(rx.recv_timeout(limite).unwrap(), Evenement::Connecte));
+        // Notre propre présence revient : le format lu est bien celui du serveur.
+        let mut presents = Presence::default();
+        while !presents.en_ligne(&moi) {
+            match rx.recv_timeout(limite).expect("présence jamais reçue") {
+                Evenement::Presents(p) => presents = p,
+                Evenement::PresenceDiff { arrivees, departs } => presents.appliquer(arrivees, departs),
+                e => panic!("{e:?}"),
+            }
+        }
+        lien.couper();
+    }
+
     #[test]
     fn couper_reveille_le_fil() {
         let lien = Arc::new(Lien::default());
