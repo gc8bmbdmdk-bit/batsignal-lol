@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -25,6 +25,21 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 /// Journal de debug (seulement dans la version de test).
 macro_rules! dlog {
     ($($t:tt)*) => { if cfg!(debug_assertions) { eprintln!("[batsignal] {}", format!($($t)*)); } };
+}
+
+/// Journal sur le disque (`journal.txt`, à côté de config.json) : les étapes de
+/// l'affichage d'un appel, pour comprendre un portail qui ne s'est pas montré.
+/// Rien n'est envoyé nulle part. Remis à zéro au lancement au-delà de 100 Ko.
+static JOURNAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn journal(ligne: &str) {
+    use std::io::Write;
+    dlog!("{ligne}");
+    let Some(chemin) = JOURNAL.get() else { return };
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(chemin) {
+        let _ = writeln!(f, "{t} {:02}:{:02}:{:02} UTC  {ligne}", t / 3600 % 24, t / 60 % 60, t % 60);
+    }
 }
 
 const AUTOSTART_ARG: &str = "--autostart";
@@ -65,6 +80,9 @@ struct Config {
     peers: BTreeMap<String, String>,
     /// Code d'escouade (mode en ligne). Vide = mode réseau local.
     escouade: String,
+    /// Dernier signal lancé en réseau local (secondes Unix) : l'anti-spam tient
+    /// même si on quitte puis relance l'app. En ligne, c'est le serveur qui vérifie.
+    dernier_signal: u64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,21 +98,29 @@ struct Incoming {
     from_name: String,
     /// Adresse de l'expéditeur en réseau local ; None = signal reçu par le serveur relais.
     retour: Option<SocketAddr>,
+    /// Fin de validité de l'appel.
+    fin: SystemTime,
 }
 
 struct Inner {
     cfg: Config,
     cfg_path: PathBuf,
-    last_sent: Option<Instant>,
+    /// Heure murale, pas `Instant` : sur Mac, `Instant` s'arrête pendant la veille
+    /// et les 5 minutes duraient alors bien plus longtemps.
+    last_sent: Option<SystemTime>,
     sig: Option<String>,
     statuses: BTreeMap<String, Status>,
     incoming: Option<Incoming>,
+    /// Appels d'autres potes arrivés pendant que `incoming` attend une réponse.
+    file: VecDeque<Incoming>,
     seen: VecDeque<String>,
     toast_seq: u64,
+    /// Dernier état donné à l'icône (évite de la redessiner pour rien).
+    icone: Option<(bool, String)>,
     /// Mode en ligne : membres de l'escouade (id → pseudo), potes connectés en
     /// ce moment, et état de la connexion au serveur relais.
     membres: BTreeMap<String, String>,
-    presents: BTreeSet<String>,
+    presents: relais::Presence,
     connecte: bool,
 }
 
@@ -103,7 +129,8 @@ struct Shared {
     /// Envoi + réponses directes (port libre).
     sock: UdpSocket,
     /// Écoute des diffusions sur le port commun.
-    listen: UdpSocket,
+    /// None si le port est pris : le mode en ligne marche quand même.
+    listen: Option<UdpSocket>,
     /// Connexion au serveur relais (mode en ligne).
     lien: Arc<relais::Lien>,
 }
@@ -118,7 +145,11 @@ impl Inner {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(s) = serde_json::to_string_pretty(&self.cfg) {
-            let _ = std::fs::write(&self.cfg_path, s);
+            // Écriture en deux temps : une coupure ne laisse jamais un fichier à moitié écrit.
+            let tmp = self.cfg_path.with_extension("tmp");
+            if std::fs::write(&tmp, s).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.cfg_path);
+            }
         }
     }
     fn me(&self) -> (String, String) {
@@ -151,8 +182,9 @@ impl Inner {
         }
     }
     fn remaining(&self) -> Option<Duration> {
-        let t = self.last_sent?;
-        cooldown().checked_sub(t.elapsed()).filter(|d| !d.is_zero())
+        // Heure de lancement dans le futur (horloge remise à l'heure) : on ne bloque pas.
+        let passe = self.last_sent?.elapsed().ok()?;
+        cooldown().checked_sub(passe).filter(|d| !d.is_zero())
     }
     /// Vrai si le message a déjà été traité (un même signal arrive
     /// souvent plusieurs fois : plusieurs réseaux, renvois).
@@ -202,7 +234,7 @@ fn send_signal(app: &AppHandle) {
     // Mode en ligne : le serveur relais vérifie l'anti-spam et prévient tout le monde.
     if let Some(sess) = g.session() {
         // Bloque un 2e double-clic pendant l'appel au serveur.
-        g.last_sent = Some(Instant::now());
+        g.last_sent = Some(SystemTime::now());
         drop(g);
         let app = app.clone();
         std::thread::spawn(move || {
@@ -230,6 +262,8 @@ fn send_signal(app: &AppHandle) {
         });
         return;
     }
+    g.cfg.dernier_signal = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    g.save();
     drop(g);
 
     let sig = uuid::Uuid::new_v4().to_string();
@@ -249,9 +283,9 @@ fn send_signal(app: &AppHandle) {
 }
 
 /// Instant de lancement tel qu'il reste `reste` avant la fin des 5 minutes.
-fn depuis(reste: Duration) -> Option<Instant> {
+fn depuis(reste: Duration) -> Option<SystemTime> {
     let passe = cooldown().saturating_sub(reste);
-    Instant::now().checked_sub(passe).or(Some(Instant::now()))
+    SystemTime::now().checked_sub(passe)
 }
 
 fn texte(v: &Value) -> String {
@@ -323,8 +357,11 @@ fn handle(app: &AppHandle, msg: Msg, from: SocketAddr) {
         }
         Msg::HelloBack { .. } => {}
         Msg::Signal { sig, .. } => {
+            // Même signal reçu deux fois (renvois UDP) : on ne le montre qu'une fois,
+            // mais on confirme à nouveau, la 1re confirmation a pu se perdre.
+            let affiche = g.incoming.as_ref().is_some_and(|i| i.sig == sig);
             drop(g);
-            if recevoir_signal(app, sig.clone(), pname, Some(from), cooldown()).is_some() {
+            if recevoir_signal(app, sig.clone(), pname, Some(from), cooldown()) || affiche {
                 net::send_to(&s.sock, from, &Msg::Received { id: my_id, name: my_name, sig });
             }
         }
@@ -343,23 +380,46 @@ fn handle(app: &AppHandle, msg: Msg, from: SocketAddr) {
     }
 }
 
-/// Un signal arrive. Renvoie Some(premier) s'il est nouveau (premier = pas
-/// d'autre appel en cours : le portail s'ouvre).
-fn recevoir_signal(app: &AppHandle, sig: String, from_name: String, retour: Option<SocketAddr>, reste: Duration) -> Option<bool> {
+/// Un signal arrive. Renvoie true s'il est nouveau et montré tout de suite.
+/// Si un autre appel attend déjà une réponse, il passe dans la file.
+fn recevoir_signal(app: &AppHandle, sig: String, from_name: String, retour: Option<SocketAddr>, reste: Duration) -> bool {
     let s = shared(app);
     let mut g = s.inner.lock().unwrap();
     if g.already_seen(format!("s:{sig}")) {
-        return None;
+        return false;
     }
-    let busy = g.incoming.is_some();
-    if !busy {
-        g.incoming = Some(Incoming { sig: sig.clone(), from_name: from_name.clone(), retour });
+    let appel = Incoming { sig: sig.clone(), from_name: from_name.clone(), retour, fin: SystemTime::now() + reste };
+    if g.incoming.is_some() {
+        g.file.push_back(appel);
+        return false;
     }
+    g.incoming = Some(appel);
     drop(g);
-    if !busy {
-        on_incoming(app, sig, from_name, reste);
+    on_incoming(app, sig, from_name);
+    true
+}
+
+/// L'appel en cours est réglé : s'il y en a un autre en file, il prend sa place
+/// (dans le panneau, avec une notif ; pas de 2e portail d'affilée).
+fn appel_suivant(app: &AppHandle) {
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    if g.incoming.is_some() {
+        return;
     }
-    Some(!busy)
+    let maintenant = SystemTime::now();
+    while let Some(a) = g.file.pop_front() {
+        if a.fin <= maintenant {
+            continue;
+        }
+        let (sig, nom) = (a.sig.clone(), a.from_name.clone());
+        g.incoming = Some(a);
+        drop(g);
+        refresh_tray(app);
+        surveiller_expiration(app, sig);
+        show_toast(app, "Appel entrant", &format!("{nom} t'appelle aussi ! Clique ici pour répondre."), "sent");
+        return;
+    }
 }
 
 /// Réponse d'un pote (reçu / accepte / refuse) à MON signal.
@@ -394,9 +454,9 @@ fn pote_arrive(app: &AppHandle, sig: &str, pid: &str, pname: &str) {
     show_toast(app, "Escouade", &line.replace("{}", pname), "joined");
 }
 
-fn on_incoming(app: &AppHandle, sig: String, from_name: String, reste: Duration) {
-    let fs = platform::is_fullscreen();
-    dlog!("signal reçu de {from_name} (plein écran : {fs})");
+fn on_incoming(app: &AppHandle, sig: String, from_name: String) {
+    let fs = platform::is_fullscreen(app);
+    journal(&format!("appel reçu (plein écran : {fs})"));
     if fs {
         // Déjà en plein écran (jeu, film) : juste un petit son.
         // La réponse reste possible depuis l'icône.
@@ -406,20 +466,53 @@ fn on_incoming(app: &AppHandle, sig: String, from_name: String, reste: Duration)
     }
     refresh_tray(app);
 
-    // Sans réponse au bout de 5 minutes, le signal expire.
+    surveiller_expiration(app, sig);
+}
+
+/// Sans réponse au bout de 5 minutes, l'appel expire.
+fn surveiller_expiration(app: &AppHandle, sig: String) {
     let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(reste);
+    std::thread::spawn(move || loop {
         let s = shared(&app);
         let mut g = s.inner.lock().unwrap();
-        if g.incoming.as_ref().map(|i| i.sig == sig).unwrap_or(false) {
-            g.incoming = None;
+        let Some(inc) = g.incoming.as_ref().filter(|i| i.sig == sig) else { return };
+        if let Ok(reste) = inc.fin.duration_since(SystemTime::now()) {
             drop(g);
-            // Le portail joue sa séquence « timeout » au prochain repos, puis se ferme seul.
-            if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.eval("window.batTimeout && batTimeout()");
-            }
-            refresh_tray(&app);
+            // Par tranches : un long sommeil ne compte pas le temps de veille du Mac,
+            // et un appel périmé restait affiché au réveil.
+            std::thread::sleep(reste.min(Duration::from_secs(15)) + Duration::from_millis(20));
+            continue;
+        }
+        g.incoming = None;
+        drop(g);
+        // Le portail joue sa séquence « timeout » au prochain repos, puis se ferme seul.
+        for w in portails(&app) {
+            let _ = w.eval("window.batTimeout && batTimeout()");
+        }
+        fermer_portail_plus_tard(&app);
+        refresh_tray(&app);
+        appel_suivant(&app);
+        return;
+    });
+}
+
+/// Fenêtres du portail ouvertes. (Un nom différent à chaque ouverture : la fermeture
+/// de l'ancienne n'est pas immédiate, et réutiliser son nom faisait échouer la suivante.)
+fn portails(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows().into_iter().filter(|(k, _)| k.starts_with("overlay")).map(|(_, w)| w).collect()
+}
+
+/// Filet de sécurité : une fois l'appel réglé, le portail ne reste jamais bloqué
+/// à l'écran, même si la page ou une vidéo plante.
+fn fermer_portail_plus_tard(app: &AppHandle) {
+    let ouverts = portails(app);
+    if ouverts.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(45));
+        for w in ouverts {
+            let _ = w.destroy(); // sans effet si déjà fermée
         }
     });
 }
@@ -458,7 +551,9 @@ fn answer(app: &AppHandle, accept: bool) {
             }
         }
     }
+    fermer_portail_plus_tard(app);
     refresh_tray(app);
+    appel_suivant(app);
 }
 
 // ---------------------------------------------------------------- serveur relais (mode en ligne)
@@ -518,13 +613,8 @@ fn on_relais(app: &AppHandle, ev: relais::Evenement) {
             g.membres.remove(&id);
             g.statuses.remove(&id);
         }
-        E::Presents(ids) => g.presents = ids.into_iter().collect(),
-        E::PresenceDiff { arrivees, departs } => {
-            for id in departs {
-                g.presents.remove(&id);
-            }
-            g.presents.extend(arrivees);
-        }
+        E::Presents(p) => g.presents = p,
+        E::PresenceDiff { arrivees, departs } => g.presents.appliquer(arrivees, departs),
         E::Signal { sig, de, pseudo, reste_s } => {
             if de == me {
                 return;
@@ -532,7 +622,7 @@ fn on_relais(app: &AppHandle, ev: relais::Evenement) {
             g.membres.insert(de, pseudo.clone());
             let (sess, name) = (g.session(), g.cfg.name.clone());
             drop(g);
-            if recevoir_signal(app, sig.clone(), pseudo, None, Duration::from_secs(reste_s.max(1))).is_some() {
+            if recevoir_signal(app, sig.clone(), pseudo, None, Duration::from_secs(reste_s.max(1))) {
                 // Accusé de réception : l'expéditeur voit « a vu le signal ».
                 if let Some(sess) = sess {
                     let _ = sess.appel("bat_repondre", json!({ "p_pseudo": name, "p_sig": sig, "p_etat": "recu" }));
@@ -588,7 +678,7 @@ fn appliquer_etat(app: &AppHandle, etat: &Value) {
 
 fn start_listeners(app: &AppHandle) {
     let s = shared(app);
-    for sock in [&s.sock, &s.listen] {
+    for sock in std::iter::once(&s.sock).chain(&s.listen) {
         start_listener(app.clone(), sock.try_clone().expect("socket"));
     }
 }
@@ -625,10 +715,10 @@ fn target_screen(app: &AppHandle) -> Option<(f64, f64, f64, f64)> {
 }
 
 fn open_overlay(app: &AppHandle, from_name: &str) {
-    dlog!("portail : signal de {from_name}");
-    if let Some(w) = app.get_webview_window("overlay") {
+    for w in portails(app) {
         let _ = w.destroy();
     }
+    let n = numero(app);
     let (x, y, w, h) = target_screen(app).unwrap_or((0.0, 0.0, 1440.0, 900.0));
     // Test seulement : BATSIGNAL_DEMO=<fichier> contenant « accepte 14 » ou « refuse 14 »
     // fait cliquer le bouton tout seul au bout de 14 s (pour filmer la démo sans toucher la souris).
@@ -638,7 +728,7 @@ fn open_overlay(app: &AppHandle, from_name: &str) {
         String::new()
     };
     let data = serde_json::json!({ "from": from_name, "demo": demo.trim() });
-    let built = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
+    let built = WebviewWindowBuilder::new(app, format!("overlay{n}"), WebviewUrl::App("overlay.html".into()))
         .title("Bat Signal")
         .decorations(false)
         .transparent(true)
@@ -652,20 +742,42 @@ fn open_overlay(app: &AppHandle, from_name: &str) {
         .focused(true)
         .initialization_script(format!("window.__BAT = {data};"))
         .build();
-    if let Ok(win) = built {
-        let _ = win.set_focus();
+    match built {
+        Ok(win) => {
+            journal(&format!("portail {n} : fenêtre créée ({w:.0} × {h:.0} en {x:.0}, {y:.0})"));
+            let _ = win.set_focus();
+        }
+        Err(e) => {
+            // Le signal ne doit jamais passer inaperçu.
+            journal(&format!("portail {n} : création impossible ({e})"));
+            show_toast(app, "Appel entrant", &format!("{from_name} t'appelle ! Clique ici pour répondre."), "sent");
+        }
     }
+}
+
+/// Numéro unique pour nommer une fenêtre.
+fn numero(app: &AppHandle) -> u64 {
+    let s = shared(app);
+    let mut g = s.inner.lock().unwrap();
+    g.toast_seq += 1;
+    g.toast_seq
 }
 
 fn show_toast(app: &AppHandle, title: &str, text: &str, kind: &str) {
     dlog!("toast [{kind}] {title} : {text}");
-    let n = {
-        let s = shared(app);
-        let mut g = s.inner.lock().unwrap();
-        g.toast_seq += 1;
-        g.toast_seq
-    };
-    let open = app.webview_windows().keys().filter(|k| k.starts_with("toast")).count() as f64;
+    if kind == "joined" && platform::is_fullscreen(app) {
+        // Même règle que pour le portail : en plein écran, juste un petit son.
+        platform::play_soft_sound();
+        return;
+    }
+    let n = numero(app);
+    // Première place libre dans la pile (le nom de la fenêtre contient sa place).
+    let prises: BTreeSet<u32> = app
+        .webview_windows()
+        .keys()
+        .filter_map(|k| k.strip_prefix("toast")?.split_once('-')?.0.parse().ok())
+        .collect();
+    let place = (0..).find(|p| !prises.contains(p)).unwrap_or(0);
     let (sx, sy, sw, _) = app
         .primary_monitor()
         .ok()
@@ -679,7 +791,7 @@ fn show_toast(app: &AppHandle, title: &str, text: &str, kind: &str) {
     let (tw, th) = (420.0, 124.0);
     let top = if cfg!(target_os = "macos") { 34.0 } else { 16.0 };
     let data = serde_json::json!({ "title": title, "text": text, "kind": kind });
-    let _ = WebviewWindowBuilder::new(app, format!("toast{n}"), WebviewUrl::App("toast.html".into()))
+    let _ = WebviewWindowBuilder::new(app, format!("toast{place}-{n}"), WebviewUrl::App("toast.html".into()))
         .title("Bat Signal")
         .decorations(false)
         .transparent(true)
@@ -689,7 +801,7 @@ fn show_toast(app: &AppHandle, title: &str, text: &str, kind: &str) {
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .focused(false)
-        .position(sx + sw - tw - 2.0, sy + top + open * (th - 14.0))
+        .position(sx + sw - tw - 2.0, sy + top + place as f64 * (th - 14.0))
         .inner_size(tw, th)
         .initialization_script(format!("window.__TOAST = {data};"))
         .build();
@@ -789,7 +901,7 @@ fn panel_view(app: &AppHandle) -> PanelView {
     let g = s.inner.lock().unwrap();
     let rem = g.remaining();
     let en_ligne = g.en_ligne();
-    let online = |id: &String| en_ligne.then(|| g.connecte && g.presents.contains(id));
+    let online = |id: &String| en_ligne.then(|| g.connecte && g.presents.en_ligne(id));
     let mut peers: Vec<PanelPeer> = if g.sig.is_some() {
         g.statuses
             .iter()
@@ -1008,17 +1120,23 @@ fn opens_upward(icon_top: f64, mon_y: f64, mon_h: f64) -> bool {
 fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id("main") else { return };
     let (ready, tip) = tray_state(app);
+    let avant = shared(app).inner.lock().unwrap().icone.replace((ready, tip.clone()));
     if cfg!(debug_assertions) {
         let s = shared(app);
         let g = s.inner.lock().unwrap();
         let st: Vec<String> = g.statuses.iter().map(|(id, st)| format!("{}={}", g.peers().get(id).cloned().unwrap_or_default(), match st { Status::Accepted => "accepté", Status::Refused => "refusé", Status::Seen => "a vu", Status::NoAnswer => "rien" })).collect();
-        dlog!("icône : {tip} | {} | en ligne : {}", st.join(", "), g.presents.len());
+        dlog!("icône : {tip} | {} | en ligne : {}", st.join(", "), g.presents.nombre());
     }
-    #[cfg(target_os = "macos")]
-    let _ = tray.set_icon_templated(Some(tray_icon(ready)));
-    #[cfg(not(target_os = "macos"))]
-    let _ = tray.set_icon(Some(tray_icon(ready)));
-    let _ = tray.set_tooltip(Some(tip));
+    // Rien n'a changé à l'écran : on ne redessine pas l'icône.
+    if avant.as_ref().map(|a| a.0) != Some(ready) {
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_icon_templated(Some(tray_icon(ready)));
+        #[cfg(not(target_os = "macos"))]
+        let _ = tray.set_icon(Some(tray_icon(ready)));
+    }
+    if avant.as_ref().map(|a| &a.1) != Some(&tip) {
+        let _ = tray.set_tooltip(Some(tip));
+    }
 }
 
 fn on_menu(app: &AppHandle, id: &str) {
@@ -1027,7 +1145,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "accept" | "refuse" => {
             answer(app, id == "accept");
             // Réponse depuis l'icône : le portail joue la fin choisie, puis se ferme seul.
-            if let Some(w) = app.get_webview_window("overlay") {
+            for w in portails(app) {
                 let js = if id == "accept" { "batAnswer(true)" } else { "batAnswer(false)" };
                 let _ = w.eval(&format!("window.batAnswer && {js}"));
             }
@@ -1048,17 +1166,35 @@ fn on_menu(app: &AppHandle, id: &str) {
 }
 
 // ---------------------------------------------------------------- commandes (pages)
+//
+// Windows : créer une fenêtre depuis le fil principal (commande simple, clic sur
+// l'icône, 2e lancement) bloque l'app pour de bon, c'est une limite connue de
+// WebView2 (https://github.com/tauri-apps/wry/issues/583). Toute action qui peut
+// ouvrir une fenêtre passe donc par un autre fil : `command(async)` ici,
+// `hors_fil_principal` ailleurs.
+
+fn hors_fil_principal(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
+    let app = app.clone();
+    std::thread::spawn(move || f(&app));
+}
 
 /// Clic sur une notification : elle se ferme et le panneau s'ouvre.
-#[tauri::command]
+#[tauri::command(async)]
 fn toast_clicked(app: AppHandle, window: WebviewWindow) {
     let _ = window.destroy();
     open_panel_free(&app);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn answer_signal(app: AppHandle, accept: bool) {
     answer(&app, accept);
+}
+
+/// Étapes et erreurs du portail, notées par la page.
+#[tauri::command]
+fn portail_journal(window: WebviewWindow, texte: String) {
+    let texte: String = texte.chars().filter(|c| !c.is_control()).take(200).collect();
+    journal(&format!("{} : {texte}", window.label()));
 }
 
 #[tauri::command]
@@ -1067,7 +1203,7 @@ fn get_panel(app: AppHandle) -> PanelView {
 }
 
 /// Boutons du panneau : mêmes actions que l'ancien menu.
-#[tauri::command]
+#[tauri::command(async)]
 fn panel_action(app: AppHandle, id: String) {
     on_menu(&app, &id);
     if id != "autostart" {
@@ -1137,7 +1273,7 @@ fn get_settings(app: AppHandle) -> SettingsView {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_name(app: AppHandle, name: String) -> Result<(), String> {
     let name: String = name.trim().chars().take(24).collect();
     if name.is_empty() {
@@ -1164,7 +1300,7 @@ fn save_name(app: AppHandle, name: String) -> Result<(), String> {
 }
 
 /// Nouveau code d'escouade (vide = revenir au réseau local).
-#[tauri::command]
+#[tauri::command(async)]
 fn save_escouade(app: AppHandle, code: String) -> Result<(), String> {
     let code: String = code.trim().chars().take(40).collect();
     if !code.is_empty() && relais::normaliser(&code).len() < 4 {
@@ -1187,6 +1323,9 @@ fn save_escouade(app: AppHandle, code: String) -> Result<(), String> {
     g.sig = None;
     g.statuses.clear();
     g.last_sent = None;
+    // Les appels reçus aussi.
+    g.incoming = None;
+    g.file.clear();
     let local = !g.en_ligne();
     let (id, name) = g.me();
     drop(g);
@@ -1219,6 +1358,16 @@ fn forget_peers(app: AppHandle) {
 
 // ---------------------------------------------------------------- démarrage
 
+/// Faux si l'app tourne depuis le .dmg ou une copie temporaire de macOS.
+fn emplacement_durable() -> bool {
+    std::env::current_exe()
+        .map(|p| {
+            let p = p.to_string_lossy();
+            !(cfg!(target_os = "macos") && (p.starts_with("/Volumes/") || p.contains("/AppTranslocation/")))
+        })
+        .unwrap_or(false)
+}
+
 fn default_name() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -1238,9 +1387,9 @@ fn main() {
         // l'exe, raccourci du bureau) réveille l'app déjà ouverte.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == PANEL_ARG) {
-                open_panel_free(app);
+                hors_fil_principal(app, open_panel_free);
             } else if !argv.iter().any(|a| a == AUTOSTART_ARG) {
-                launch_again(app);
+                hors_fil_principal(app, launch_again);
             }
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -1249,6 +1398,7 @@ fn main() {
         ))
         .invoke_handler(tauri::generate_handler![
             answer_signal,
+            portail_journal,
             close_window,
             toast_clicked,
             get_panel,
@@ -1266,6 +1416,11 @@ fn main() {
             let handle = app.handle().clone();
             let cfg_path = app.path().app_config_dir()?.join("config.json");
             let first_run = !cfg_path.exists();
+            let chemin_journal = cfg_path.with_file_name("journal.txt");
+            if std::fs::metadata(&chemin_journal).is_ok_and(|m| m.len() > 100_000) {
+                let _ = std::fs::remove_file(&chemin_journal);
+            }
+            let _ = JOURNAL.set(chemin_journal);
             let mut cfg: Config = std::fs::read_to_string(&cfg_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
@@ -1282,21 +1437,27 @@ fn main() {
                     cfg.escouade = c;
                 }
             }
-            let listen = net::bind().map_err(|e| format!("port UDP {} indisponible : {e}", net::PORT))?;
+            let listen = net::bind().map_err(|e| dlog!("port UDP {} indisponible : {e}", net::PORT)).ok();
             let sock = net::bind_sender()?;
-            let inner = Inner {
+            let dernier = UNIX_EPOCH + Duration::from_secs(cfg.dernier_signal);
+            let mut inner = Inner {
                 cfg,
                 cfg_path,
                 last_sent: None,
                 sig: None,
                 statuses: BTreeMap::new(),
                 incoming: None,
+                file: VecDeque::new(),
                 seen: VecDeque::new(),
                 toast_seq: 0,
+                icone: None,
                 membres: BTreeMap::new(),
-                presents: BTreeSet::new(),
+                presents: relais::Presence::default(),
                 connecte: false,
             };
+            if !inner.en_ligne() && inner.cfg.dernier_signal > 0 {
+                inner.last_sent = Some(dernier);
+            }
             inner.save();
             app.manage(Shared { inner: Mutex::new(inner), sock, listen, lien: Arc::new(relais::Lien::default()) });
 
@@ -1319,7 +1480,7 @@ fn main() {
                         ..
                     } = ev
                     {
-                        toggle_panel(tray.app_handle(), &rect, position);
+                        hors_fil_principal(tray.app_handle(), move |app| toggle_panel(app, &rect, position));
                     }
                 })
                 .build(app)?;
@@ -1344,30 +1505,30 @@ fn main() {
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(1500));
-                    let hh = h.clone();
-                    let _ = h.run_on_main_thread(move || {
-                        let rect = Rect {
-                            position: tauri::PhysicalPosition::new(1380.0, 2.0).into(),
-                            size: tauri::PhysicalSize::new(24.0, 22.0).into(),
-                        };
-                        toggle_panel(&hh, &rect, tauri::PhysicalPosition::new(1392.0, 12.0));
-                    });
+                    let rect = Rect {
+                        position: tauri::PhysicalPosition::new(1380.0, 2.0).into(),
+                        size: tauri::PhysicalSize::new(24.0, 22.0).into(),
+                    };
+                    toggle_panel(&h, &rect, tauri::PhysicalPosition::new(1392.0, 12.0));
                 });
             }
 
+            // Lancement au démarrage : activé au 1er lancement, puis réinscrit à chaque
+            // fois s'il est actif, pour suivre l'app si elle a changé de dossier.
+            // (pas en version de test, ni depuis le .dmg : emplacement temporaire)
+            let al = handle.autolaunch();
+            if !cfg!(debug_assertions) && emplacement_durable() && (first_run || al.is_enabled().unwrap_or(false)) {
+                let _ = al.enable();
+            }
+
             if first_run {
-                // (pas en version de test, pour ne pas inscrire un exécutable temporaire)
-                if !cfg!(debug_assertions) {
-                    let _ = handle.autolaunch().enable();
-                }
                 refresh_tray(&handle);
                 open_settings(&handle, true);
             } else if launched_for_panel {
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(400));
-                    let hh = h.clone();
-                    let _ = h.run_on_main_thread(move || open_panel_free(&hh));
+                    open_panel_free(&h);
                 });
             } else if !launched_quietly {
                 // Lancer l'app = lancer le signal.
@@ -1386,7 +1547,7 @@ fn main() {
             RunEvent::ExitRequested { api, code, .. } if code.is_none() => api.prevent_exit(),
             // Mac : rouvrir l'app (Finder, Spotlight, Launchpad) = lancer le signal.
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => launch_again(app),
+            RunEvent::Reopen { .. } => hors_fil_principal(app, launch_again),
             _ => {
                 let _ = app;
             }

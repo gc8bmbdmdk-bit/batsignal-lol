@@ -95,12 +95,15 @@ async function load() {
   st.className = "state " + ({ local: "local", en_ligne: "on", injoignable: "off" })[s.mode];
   st.textContent = ({ local: "· vide = réseau local", en_ligne: "· en ligne", injoignable: "· serveur injoignable, nouvel essai…" })[s.mode];
   document.getElementById("peers-title").textContent = online ? "Ton escouade" : "Potes trouvés sur le réseau";
-  p.innerHTML = s.peers.length
+  const contenu = s.peers.length
     ? '<div class="chips">' + s.peers.map(n => `<span class="chip"><i>${esc([...n][0] || "?").toUpperCase()}</i>${esc(n)}</span>`).join("") + "</div>" +
       (online ? "" : '<button class="link" id="forget">Oublier la liste et rechercher à nouveau</button>')
     : online
       ? "Personne pour l'instant. Tes potes apparaîtront ici dès qu'ils auront entré le même code d'escouade."
       : "Personne pour l'instant. Tes potes apparaîtront ici quand ils lanceront l'app sur le même réseau.";
+  if (p._h === contenu) return;   // rien de nouveau : on ne réécrit pas la liste
+  p._h = contenu;
+  p.innerHTML = contenu;
   const f = document.getElementById("forget");
   if (f) f.onclick = async () => { await invoke("forget_peers"); setTimeout(load, 1500); };
 }

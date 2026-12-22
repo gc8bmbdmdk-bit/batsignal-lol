@@ -37,6 +37,11 @@
   .hint { font-size: 11.5px; letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
   .hint kbd { font: inherit; color: var(--gold); }
 
+  /* Secours sans vidéo : titre et boutons au centre. */
+  body.secours #head { top: 32vh; }
+  body.secours #ui { bottom: 38vh; }
+  body.secours #bye { bottom: 48vh; }
+
   #bye { position: fixed; left: 0; right: 0; bottom: 70px; text-align: center; font-size: 24px; opacity: 0; transition: opacity .5s ease; }
   body.bye #bye { opacity: 1; }
   body.closing #bye { opacity: 0; transition: opacity .6s ease; }
@@ -76,7 +81,7 @@ const INTRO_PRET = 200;   // image de l'intro (sur 269) à partir de laquelle on
 const params = new URLSearchParams(location.search);
 const data = Object.assign({ from: "Un pote" }, window.__BAT || {});
 const invoke = (cmd, args) => window.__TAURI__ ? window.__TAURI__.core.invoke(cmd, args) : Promise.resolve();
-const log = (...a) => console.log("[portail]", ...a);
+const log = (...a) => { console.log("[portail]", ...a); invoke("portail_journal", { texte: a.join(" ") })?.catch?.(() => {}); };
 
 document.getElementById("title").textContent = `${data.from} lance le Bat Signal`;
 
@@ -98,7 +103,7 @@ V.boucle.loop = true;
 const blobs = {};
 function fichier(k) {
   return blobs[k] ||= fetch(`video/${FICHIERS[k]}_transparent.${EXT}`)
-    .then(r => r.blob()).then(b => URL.createObjectURL(b))
+    .then(r => { if (!r.ok) throw new Error("fichier absent (" + r.status + ")"); return r.blob(); }).then(b => URL.createObjectURL(b))
     .catch(e => { log("blob impossible", k, e); return `video/${FICHIERS[k]}_transparent.${EXT}`; });
 }
 async function prep(k) {
@@ -142,6 +147,8 @@ const apresImages = (v, n) => new Promise(res => { let k = 0; const stop = eachF
 function swap(cur, next) {
   return new Promise(res => {
     const show = () => {
+      if (phase === "secours") return res();
+      courante = next;
       next.classList.add("shown");
       requestAnimationFrame(() => { if (cur) { cur.classList.remove("shown"); cur.pause(); } res(); });
     };
@@ -155,76 +162,167 @@ function swap(cur, next) {
 /* ------------------------------------------------------------------ enchaînement */
 let phase = "intro";       // intro → boucle → fin → fermeture
 let fin = null;            // "accepte" | "refuse" | "timeout" une fois choisi
+let courante = null;       // vidéo affichée
+let endormi = false;       // boucle en pause (personne devant l'écran)
+const cassees = new Set(); // vidéos illisibles
 const debut = performance.now();
 
 async function start() {
   document.body.classList.add("on");
   chime();
-  // Lecture disque des autres fichiers en tâche de fond (pas de décodage, donc sans gêner l'intro).
-  const lecture = Object.keys(FICHIERS).reduce((p, k) => p.then(() => fichier(k)), Promise.resolve());
+  surveiller();
+  // Lecture des fichiers suivants en tâche de fond (pas de décodage, donc sans gêner l'intro).
+  // « timeout » ne sert presque jamais : il attendra d'être utile.
+  const lecture = ["intro", "boucle", "accepte", "refuse"].reduce((p, k) => p.then(() => fichier(k)), Promise.resolve());
   await warm(V.intro);
-  await swap(null, V.intro);
-  log("intro");
+  if (phase !== "intro") return;
   V.intro.addEventListener("ended", finIntro, { once: true });
+  await swap(null, V.intro);
+  log("intro affichée");
   await lecture;
-  log("fichiers en mémoire");
   // Décodage de la boucle seulement vers la fin de l'intro, pour ne pas lui voler le décodeur.
   await new Promise(res => { const stop = eachFrame(V.intro, f => { if (f >= INTRO_PRET) { stop(); res(); } }); V.intro.addEventListener("ended", res, { once: true }); });
   await warm(V.boucle);
 }
 
 async function finIntro() {
+  if (phase !== "intro") return;
   // Repos 0 : si une réponse est déjà là, on enchaîne directement sur la fin.
   if (fin) return jouerFin(V.intro);
-  phase = "boucle";
   await warm(V.boucle);
+  if (phase !== "intro") return;
+  if (fin) return jouerFin(V.intro);   // réponse arrivée pendant l'attente
+  phase = "boucle";
   await swap(V.intro, V.boucle);
+  if (phase !== "boucle") return;
   log("boucle d'attente");
   document.body.classList.add("ask");
+  liberer("intro");
+  dormirSiSeul();
   // Les fins, une à une : prêtes bien avant le 1er repos (4 s plus tard).
   await apresImages(V.boucle, 10);
-  for (const k of ["accepte", "refuse", "timeout"]) await warm(V[k]);
-  log("fins prêtes");
+  for (const k of ["accepte", "refuse"]) await warm(V[k]);
 }
 
+// Rend la mémoire et le décodeur d'une vidéo qui ne resservira pas.
+function liberer(k) {
+  const url = V[k].src;
+  V[k].removeAttribute("src");
+  V[k].load();
+  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
+/* Personne ne bouge depuis une minute : la boucle s'arrête sur une image de repos au lieu de
+   décoder de la vidéo plein écran pendant 5 minutes. Un mouvement de souris la relance. */
+const REPOS_APRES = (+params.get("repos") || 60) * 1000;
+let dernierGeste = performance.now();
+function dormirSiSeul() {
+  dernierGeste = performance.now();
+  eachFrame(V.boucle, f => {
+    if (fin || phase !== "boucle" || endormi) return;
+    const r = f % PERIODE;
+    if ((r <= 1 || r === PERIODE - 1) && performance.now() - dernierGeste > REPOS_APRES) {
+      endormi = true;
+      V.boucle.pause();
+      log("boucle en pause, image", f);
+      warm(V.timeout);
+    }
+  });
+}
+function geste() {
+  dernierGeste = performance.now();
+  if (!endormi || fin || phase !== "boucle") return;
+  endormi = false;
+  V.boucle.play().catch(e => log("reprise impossible", e));
+}
+for (const ev of ["pointermove", "pointerdown", "keydown"]) addEventListener(ev, geste);
+
 // La réponse tombe : on attend le prochain repos de la boucle.
-function choisir(kind) {
+async function choisir(kind) {
   if (fin) return;
   fin = kind;
-  log("réponse :", kind, "phase", phase, "image", frameOf(V.boucle));
+  log("réponse :", kind, "phase", phase);
   document.body.classList.add("ending");
+  if (phase === "secours") return finSansVideo();
   if (phase !== "boucle") return;   // pendant l'intro : finIntro s'en charge
+  if (cassees.has(kind)) return secours(`vidéo ${kind} illisible`);
+  await warm(V[kind]);              // déjà prête, sauf « timeout »
+  if (phase !== "boucle") return;
+  if (endormi) return jouerFin(V.boucle);   // déjà arrêtée sur un repos
   const f0 = frameOf(V.boucle);
-  let repos = Math.ceil((f0 + 1) / PERIODE) * PERIODE;   // prochain repos (960 = repos 0 du tour suivant)
+  const repos = Math.ceil((f0 + 1) / PERIODE) * PERIODE;   // prochain repos (960 = repos 0 du tour suivant)
   let derniere = f0;
   const stop = eachFrame(V.boucle, f => {
+    if (phase !== "boucle") return stop();
     // Retour au début de la boucle : on est sur le repos 0.
     const bouclee = f < derniere - PERIODE;
     derniere = f;
     if (f >= repos - 1 || bouclee) {
       stop();
-      log("repos", (repos % IMAGES_BOUCLE) / PERIODE, "atteint à l'image", f);
       jouerFin(V.boucle);
     }
   });
 }
 
+const TXT = { accepte: "En route pour la Faille !", refuse: "À la prochaine, invocateur", timeout: "Signal expiré" };
+function auRevoir() {
+  document.getElementById("bye").textContent = TXT[fin];
+  setTimeout(() => document.body.classList.add("bye"), 300);
+}
+
 async function jouerFin(cur) {
   phase = "fin";
   const v = V[fin];
+  if (cassees.has(fin)) return secours(`vidéo ${fin} illisible`);
   await warm(v);
-  await swap(cur, v);
-  const txt = { accepte: "En route pour la Faille !", refuse: "À la prochaine, invocateur", timeout: "Signal expiré" }[fin];
-  document.getElementById("bye").textContent = txt;
-  setTimeout(() => document.body.classList.add("bye"), 300);
+  if (phase !== "fin") return;
   v.addEventListener("ended", fermer, { once: true });
+  await swap(cur, v);
+  auRevoir();
 }
 
 function fermer() {
+  if (phase === "fermeture") return;
   phase = "fermeture";
   document.body.classList.add("closing");
   log("terminé en", ((performance.now() - debut) / 1000).toFixed(1), "s");
   setTimeout(() => invoke("close_window"), 1000);
+}
+
+/* ------------------------------------------------------------------ secours
+   Une vidéo absente, illisible ou figée ne doit jamais laisser un écran assombri sans boutons :
+   on montre l'appel et les boutons sans l'animation, et la fermeture marche toujours. */
+function secours(raison) {
+  if (phase === "secours" || phase === "fermeture") return;
+  log("SECOURS :", raison, "(phase", phase + ")");
+  const enFin = phase === "fin";
+  phase = "secours";
+  document.body.classList.add("secours");
+  for (const v of Object.values(V)) { v.classList.remove("shown"); v.pause(); }
+  if (enFin || fin) return finSansVideo();
+  document.body.classList.add("ask");
+}
+function finSansVideo() {
+  auRevoir();
+  setTimeout(fermer, 2200);
+}
+for (const [k, v] of Object.entries(V)) v.addEventListener("error", () => {
+  if (!v.getAttribute("src")) return;   // vidéo libérée exprès
+  cassees.add(k);
+  if (k === fin || ((k === "intro" || k === "boucle") && phase !== "fin")) secours(`vidéo ${k} illisible (code ${v.error && v.error.code})`);
+});
+// Vérifie chaque seconde que la vidéo affichée avance.
+function surveiller() {
+  let t = -1, fige = 0;
+  const id = setInterval(() => {
+    if (phase === "secours" || phase === "fermeture") return clearInterval(id);
+    // Page masquée (écran éteint) ou pause voulue : la vidéo a le droit de ne pas avancer.
+    if (document.hidden || (endormi && phase === "boucle" && !fin)) { fige = 0; return; }
+    const now = courante ? courante.currentTime : -1;
+    fige = now === t ? fige + 1 : 0;
+    t = now;
+    if (fige >= (courante ? 5 : 8)) secours(courante ? `vidéo ${courante.id} figée` : "l'intro ne démarre pas");
+  }, 1000);
 }
 
 /* ------------------------------------------------------------------ réponses */
@@ -238,6 +336,7 @@ document.getElementById("yes").addEventListener("click", () => repondre(true));
 document.getElementById("no").addEventListener("click", () => repondre(false));
 addEventListener("keydown", e => {
   if (!document.body.classList.contains("ask")) return;
+  if (e.repeat) return;   // touche restée enfoncée
   if (e.key === "Enter") repondre(true);
   if (e.key === "Escape") repondre(false);
 });
